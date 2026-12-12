@@ -108,3 +108,21 @@ func TestLoadKeyOnce(t *testing.T) {
 		}
 	}
 }
+
+// A tile's note says the way to a host behind another first: the rest
+// is cut off there.
+func TestHostNote(t *testing.T) {
+	vps := &sshHost{user: "kobo", addr: "vps.example:22"}
+	for _, c := range []struct {
+		h    sshHost
+		want string
+	}{
+		{sshHost{user: "bro", addr: "192.168.2.14:2222"}, "bro@192.168.2.14:2222"},
+		{sshHost{user: "me", addr: "127.0.0.1:2222", via: vps}, "via vps.example: me@127.0.0.1:2222"},
+		{sshHost{user: "me", addr: "127.0.0.1:2222", via: &sshHost{user: "kobo", addr: "vps.example:2200"}}, "via vps.example:2200: me@127.0.0.1:2222"},
+	} {
+		if got := c.h.note(); got != c.want {
+			t.Errorf("%v: note %q, want %q", c.h, got, c.want)
+		}
+	}
+}

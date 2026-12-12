@@ -68,7 +68,7 @@ func (a *bro) launchGroups(t *termSession) []launchGroup {
 		return n
 	}
 	for i, h := range v.hosts {
-		note := h.String()
+		note := h.note()
 		if h.cmd != "" {
 			note += " ▸ " + h.cmd
 		}

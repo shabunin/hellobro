@@ -43,6 +43,20 @@ func (h sshHost) String() string {
 	return h.user + "@" + h.addr
 }
 
+// note is h for a launcher's tile, which has room for a few words: a
+// host behind a jump host says the way first, since that's what tells
+// it from another ("via the VPS", then where to).
+func (h sshHost) note() string {
+	if h.via == nil {
+		return h.String()
+	}
+	way := h.via.addr
+	if host, port, err := net.SplitHostPort(way); err == nil && port == "22" {
+		way = host
+	}
+	return "via " + way + ": " + h.user + "@" + h.addr
+}
+
 // line is h as a line: as it's edited, and as ssh.conf had it.
 func (h sshHost) line() string { return strings.TrimSpace(h.name + "  " + h.String() + "  " + h.cmd) }
 

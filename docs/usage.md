@@ -554,7 +554,8 @@ ended is noted above it.
   Enter: `name  user@host[:port]  [via user@jumphost[:port]]
   [command]`; the command (say `tmux new -A -s kobo`) runs instead of a
   login shell, and `via` goes through a jump host, as `ssh -J` does
-  ([relay.md](relay.md)). An `ssh.conf` next to hellobro, with lines
+  ([relay.md](relay.md)); its tile says the way first, `via jumphost:`
+  then where to. An `ssh.conf` next to hellobro, with lines
   like that, is taken in at start (the names it doesn't have yet) and
   kept as `ssh.conf.old`.
 - The Kobo's key is made on first use; `id_ed25519.pub` next to the binary
