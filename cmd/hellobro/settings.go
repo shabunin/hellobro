@@ -96,6 +96,10 @@ var settingList = []setting{
 		help:   "to see where the screen felt a finger or the pen",
 		values: []string{"off", "on"},
 		shown:  []string{"off", "a ring where it touched, a dot where it lifted, for 3 s"}},
+	{key: "pointer-speed", label: "A mouse's pointer",
+		help:   "how far the pointer goes for a mouse's or a trackpad's move; its button is a finger there",
+		values: []string{"1", "0.5", "2", "3"},
+		shown:  []string{"as it comes", "slower: half as far", "faster: twice as far", "fastest: three times as far"}},
 	{key: "edge-swipe", label: "Workspaces by touch",
 		help:   "how a finger goes to the next workspace; three fingers down from the top show them all",
 		values: []string{"two", "edge"},
@@ -409,6 +413,8 @@ func (a *bro) pickSetting(i, v int) {
 			a.applyMod()
 		case "touch-marks":
 			a.SetTouchMarks(a.setting(st.key) == "on")
+		case "pointer-speed":
+			a.applyPointerSpeed()
 		case "auto-rotate":
 			a.SetAutoRotate(a.setting(st.key) == "on")
 		case "vkbd":
@@ -499,6 +505,13 @@ func (a *bro) applyMod() {
 	a.tv.mods = termMods{caps: a.tv.mods.caps} // what was held meant the other
 	a.applyFooter()
 	a.wm.names = nil // the bar's hints again
+}
+
+// applyPointerSpeed makes a mouse's pointer as fast as the setting says.
+func (a *bro) applyPointerSpeed() {
+	if v, err := strconv.ParseFloat(a.setting("pointer-speed"), 64); err == nil {
+		a.SetPointerSpeed(v)
+	}
 }
 
 // setSettingTo sets key to the value val, and keeps it.

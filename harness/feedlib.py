@@ -77,6 +77,26 @@ def pair(a, b, dx, dy, n=20):
         frame(slot, ID=-1)
     time.sleep(0.6)
 
+mouse = []
+def mouse_dev():
+    """The mouse (a Bluetooth trackpad): connected when a feed first uses it."""
+    if not mouse:
+        mouse.append(open(os.path.join(d, 'event5'), 'wb', buffering=0)); time.sleep(3)
+    return mouse[0]
+def mouse_move(dx, dy, n=10):
+    """The mouse moved dx, dy counts, in n reports."""
+    m = mouse_dev()
+    for i in range(1, n + 1):
+        m.write(ev(2, 0, dx * i // n - dx * (i - 1) // n) + ev(2, 1, dy * i // n - dy * (i - 1) // n) + SYN)
+        time.sleep(0.012)
+    time.sleep(0.5)
+def mouse_button(down):
+    mouse_dev().write(ev(1, 0x110, 1 if down else 0) + SYN); time.sleep(0.05)
+def mouse_click():
+    mouse_button(True); mouse_button(False); time.sleep(0.9)
+def mouse_gone():
+    mouse.pop().close(); time.sleep(3)
+
 def keys(text):
     shifted = '!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:"~|ZXCVBNM<>?'
     rows = [(2, "1234567890-=", "!@#$%^&*()_+"), (16, "qwertyuiop[]", "QWERTYUIOP{}"),

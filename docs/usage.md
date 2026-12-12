@@ -28,8 +28,8 @@ tabbed or stacked, or floating over them, on workspaces. A window is:
   - **Sharing** with a computer over SFTP and SSH (how to reach the
     Kobo, pairing, who's connected and sending what);
   - **Settings**, hellobro's own, in groups: Light; Power; Keyboard
-    (the Bluetooth window when it's gone); Touch (touch marks, how
-    workspaces turn by touch); At start (Nickel, the radios); Sharing (file sharing, the relay, mDNS,
+    (the Bluetooth window when it's gone); Touch (touch marks, a
+    mouse's pointer, how workspaces turn by touch); At start (Nickel, the radios); Sharing (file sharing, the relay, mDNS,
     CPU profiles); Terminal (notifications, the bar); Alpine;
     Keys;
   - **Battery**: the charge, the current it gives (mA, W), the gauge's
@@ -205,6 +205,22 @@ where it is. Enter or Space presses the button in focus or opens the
 dropdown, whose ↑ ↓ then pick and Esc closes. The frame shows once a key
 moved it, and a touch takes it away. The terminals keep Tab for the
 shell.
+
+### A mouse or a trackpad
+
+A Bluetooth mouse, or a trackpad that's one (paired in the Bluetooth
+window, as a keyboard is), moves a pointer: an arrow, mid-screen at its
+first move. Its button is a finger where the arrow points: a click is a
+tap, the button held a finger held, held and moved a swipe or a stroke
+(a list scrolled, text selected, a window's edge dragged). So what a
+finger does, it does; there's no wheel, and the other buttons do
+nothing. The panel takes a quarter of a second to draw the arrow: it
+follows the hand in steps, not smoothly. Still for 20 s, it goes, till
+the mouse moves again; locked, the mouse does nothing, as touch doesn't.
+Settings, **A mouse's pointer**: how far it goes for a move, half as
+far to three times. An Apple Magic Trackpad 2 is a plain mouse here
+(the Kobo's kernel is older than its driver): it moves and clicks, its
+gestures don't come.
 
 ### The on-screen keyboard
 

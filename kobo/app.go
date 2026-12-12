@@ -239,6 +239,7 @@ type App struct {
 	ring       image.Rectangle // the focus ring's outer edge, if it shows (ring.go)
 	touchMarks bool            // where touches land, shown (touchmark.go)
 	marks      []touchMark
+	ptr        pointer // a mouse's (pointer.go)
 
 	blinks     []blinking // notice.go
 	toast      *toast
@@ -313,7 +314,8 @@ func (a *App) Run() {
 		}
 	}
 	keys := make(chan KeyMsg, 256)
-	go watchKeyboards(keys)
+	mice := make(chan mouseEv, 1024)
+	go watchKeyboards(keys, mice)
 	for _, d := range a.devs {
 		if d.role() == "buttons" {
 			go watchButtons(d, keys)
@@ -321,7 +323,7 @@ func (a *App) Run() {
 	}
 	a.WaitBlit()
 	a.relayout()
-	a.loop(touches, keys)
+	a.loop(touches, keys, mice)
 
 	a.prog.Exit()
 	a.WaitBlit()
@@ -484,7 +486,7 @@ func (a *App) SetFooter(tabs, sleep, quit string) {
 	}
 }
 
-func (a *App) loop(touches <-chan TouchEv, keys <-chan KeyMsg) {
+func (a *App) loop(touches <-chan TouchEv, keys <-chan KeyMsg, mice <-chan mouseEv) {
 	go a.watchdog()
 	idle := time.NewTimer(IdleTimeout)
 	tick := time.NewTicker(30 * time.Millisecond)
@@ -535,6 +537,22 @@ func (a *App) loop(touches <-chan TouchEv, keys <-chan KeyMsg) {
 				idle.Reset(IdleTimeout)
 				a.inputAt = time.Now()
 			}
+		case m := <-mice:
+			if m.at.IsZero() {
+				a.stats.event("mouse", 0) // one came or went
+			} else {
+				a.stats.event("touch", time.Since(m.at))
+			}
+			if a.asleep {
+				continue
+			}
+			a.onMouse(m)
+			if !m.at.IsZero() && !a.locked { // locked, it isn't use, as the keys aren't
+				a.lightBack()
+				a.holdUntil = time.Time{} // not the pen writing: what waited goes now
+				idle.Reset(IdleTimeout)
+				a.inputAt = time.Now()
+			}
 		case err := <-a.done:
 			a.stats.event("blit done", 0)
 			a.blitting = false
@@ -561,6 +579,7 @@ func (a *App) loop(touches <-chan TouchEv, keys <-chan KeyMsg) {
 				a.prog.Tick()
 				a.noticeTick()
 				a.markTick()
+				a.ptrTick()
 				a.lightIdle()
 			}
 			a.flush()
@@ -804,7 +823,12 @@ func (a *App) onTouch(ev TouchEv) {
 		}
 		return
 	}
+	a.touchAt(ev, p)
+}
 
+// touchAt is a contact's change at p, in the view: the panel's, or a
+// mouse's button where its pointer is.
+func (a *App) touchAt(ev TouchEv, p image.Point) {
 	switch ev.Kind {
 	case TouchHover:
 		a.prog.Touch(ev, p, nil)
@@ -1142,7 +1166,11 @@ func (a *App) markAll(flash bool) {
 // If they pile up anyway, everything of a kind goes at once, so the
 // screen can't fall further and further behind.
 func (a *App) flush() {
-	if a.blitting || a.asleep || len(a.dirty) == 0 {
+	if a.blitting || a.asleep {
+		return
+	}
+	a.ptrSync()
+	if len(a.dirty) == 0 {
 		return
 	}
 	first := 0
@@ -1176,6 +1204,9 @@ func (a *App) flush() {
 			stampRing(img, a.ring)
 		}
 		stampMarks(img, a.marks)
+		if a.ptr.onPanel {
+			stampPointer(img, a.ptr.panelAt)
+		}
 	}
 	flash := a.flash && d.r == a.C.Bounds()
 	if !flash && d.ui && !a.flashR.Empty() && a.flashR.In(d.r) {

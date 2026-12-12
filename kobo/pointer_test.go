@@ -1,0 +1,252 @@
+package kobo
+
+import (
+	"image"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// mouseProg is a Program that only hears touches.
+type mouseProg struct {
+	Program
+	got  []int // the kinds, as they came
+	at   []image.Point
+	taps []image.Point
+}
+
+func (p *mouseProg) Touch(ev TouchEv, at image.Point, g *Gesture) {
+	p.got, p.at = append(p.got, ev.Kind), append(p.at, at)
+}
+func (p *mouseProg) Tap(at image.Point) { p.taps = append(p.taps, at) }
+func (p *mouseProg) Lift(g *Gesture)    { p.got = append(p.got, TouchUp) }
+
+func mouseApp(p Program) *App {
+	scr := image.Rect(0, 0, 400, 600)
+	a := &App{prog: p, C: Canvas{image.NewGray(scr)}, jobs: make(chan blitJob, 8), gestures: map[int32]*Gesture{}}
+	for i := range a.C.Pix {
+		a.C.Pix[i] = White
+	}
+	return a
+}
+
+// A mouse is a device that moves and has the button; a keyboard isn't.
+func TestIsMouse(t *testing.T) {
+	btn := []string{"70000", "0", "0", "0", "0"} // BTN_LEFT, RIGHT, MIDDLE, in words as the test's machine has them
+	if strconv.IntSize == 32 {
+		btn = append(btn, "0", "0", "0", "0")
+	}
+	for _, c := range []struct {
+		d    inputDev
+		want string
+	}{
+		{inputDev{keyBits: btn, relBits: []string{"143"}}, "mouse"},
+		{inputDev{keyBits: btn}, ""}, // buttons, nothing to move
+		{inputDev{keyBits: []string{"1000000000007", "ff9f207ac14057ff", "febeffdfffefffff", "fffffffffffffffe"}}, "keyboard"},
+	} {
+		if got := c.d.role(); got != c.want {
+			t.Errorf("KEY=%v REL=%v is %q, want %q", c.d.keyBits, c.d.relBits, got, c.want)
+		}
+	}
+}
+
+// The pointer starts mid-screen, goes as the mouse does, and stops at
+// the screen's edges.
+func TestPointerMoves(t *testing.T) {
+	a := mouseApp(&mouseProg{})
+	a.SetPointerSpeed(0.5) // a pixel a count
+	a.onMouse(mouseEv{dx: 10, dy: -20, at: time.Now()})
+	if want := image.Pt(210, 280); a.ptr.at != want || !a.ptr.shown {
+		t.Errorf("at %v shown %v, want %v shown", a.ptr.at, a.ptr.shown, want)
+	}
+	a.onMouse(mouseEv{dx: 5000, dy: 5000, at: time.Now()})
+	if want := image.Pt(399, 599); a.ptr.at != want {
+		t.Errorf("at %v, want the corner %v", a.ptr.at, want)
+	}
+	a.onMouse(mouseEv{dx: -5000, dy: -5000, at: time.Now()})
+	if want := image.Pt(0, 0); a.ptr.at != want {
+		t.Errorf("at %v, want %v", a.ptr.at, want)
+	}
+}
+
+// Slow moves add up: less than a pixel now is a pixel later.
+func TestPointerFractions(t *testing.T) {
+	a := mouseApp(&mouseProg{})
+	a.SetPointerSpeed(0.125) // a quarter of a pixel a count
+	for i := 0; i < 8; i++ {
+		a.onMouse(mouseEv{dx: 1, at: time.Now()})
+	}
+	if want := image.Pt(202, 300); a.ptr.at != want {
+		t.Errorf("at %v, want %v", a.ptr.at, want)
+	}
+}
+
+// The button is a finger where the pointer is: a click is a tap, held
+// and moved it's a stroke.
+func TestPointerButton(t *testing.T) {
+	p := &mouseProg{}
+	a := mouseApp(p)
+	a.SetPointerSpeed(0.5)
+	now := time.Now()
+	a.onMouse(mouseEv{dx: 1, at: now}) // 201, 300
+	a.onMouse(mouseEv{buttons: []mouseButton{{0, true}}, at: now})
+	a.onMouse(mouseEv{buttons: []mouseButton{{0, false}}, at: now.Add(50 * time.Millisecond)})
+	if len(p.taps) != 1 || p.taps[0] != image.Pt(201, 300) {
+		t.Errorf("taps %v, want one at 201,300", p.taps)
+	}
+	p.got, p.at, p.taps = nil, nil, nil
+	a.onMouse(mouseEv{buttons: []mouseButton{{0, true}}, at: now})
+	a.onMouse(mouseEv{dx: 100, at: now})
+	a.onMouse(mouseEv{buttons: []mouseButton{{1, true}, {1, false}}, at: now}) // the right one: nothing
+	a.onMouse(mouseEv{dy: 50, buttons: []mouseButton{{0, false}}, at: now.Add(time.Second)})
+	if want := []int{TouchDown, TouchMove, TouchMove, TouchUp}; !equalInts(p.got, want) {
+		t.Errorf("the Program got %v, want %v", p.got, want)
+	}
+	if len(p.taps) != 0 {
+		t.Errorf("a drag tapped at %v", p.taps)
+	}
+	if want := image.Pt(301, 350); len(p.at) != 3 || p.at[2] != want {
+		t.Errorf("moved through %v, want it to end at %v", p.at, want)
+	}
+	if len(a.gestures) != 0 {
+		t.Errorf("%d contacts left down", len(a.gestures))
+	}
+}
+
+func equalInts(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// The mouse gone with its button held: the finger lifts, the pointer goes.
+func TestPointerGone(t *testing.T) {
+	p := &mouseProg{}
+	a := mouseApp(p)
+	a.onMouse(mouseEv{connected: "m"})
+	a.onMouse(mouseEv{buttons: []mouseButton{{0, true}}, at: time.Now()})
+	a.onMouse(mouseEv{gone: "m"})
+	if a.ptr.down || a.ptr.shown || len(a.gestures) != 0 || a.Mouse() != "" {
+		t.Errorf("down %v shown %v, %d contacts, mouse %q: want none", a.ptr.down, a.ptr.shown, len(a.gestures), a.Mouse())
+	}
+}
+
+// Locked, the mouse does nothing, as touch doesn't.
+func TestPointerLocked(t *testing.T) {
+	p := &mouseProg{}
+	a := mouseApp(p)
+	a.locked = true
+	a.onMouse(mouseEv{dx: 10, buttons: []mouseButton{{0, true}}, at: time.Now()})
+	if a.ptr.shown || len(p.got) != 0 {
+		t.Errorf("shown %v, the Program got %v: want nothing", a.ptr.shown, p.got)
+	}
+}
+
+// The panel gets the pointer where it is, by the fast waveform, and
+// loses it where it was; the places between two updates want nothing.
+func TestPointerOnPanel(t *testing.T) {
+	a := mouseApp(&mouseProg{})
+	a.SetPointerSpeed(0.5)
+	next := func() []blitJob {
+		var js []blitJob
+		for {
+			a.flush()
+			a.blitting = false
+			select {
+			case j := <-a.jobs:
+				js = append(js, j)
+			default:
+				return js
+			}
+		}
+	}
+	black := func(js []blitJob, p image.Point) bool {
+		for i := len(js) - 1; i >= 0; i-- {
+			if p.In(js[i].img.Rect) {
+				return js[i].img.GrayAt(p.X, p.Y).Y == Black
+			}
+		}
+		return false
+	}
+	in := image.Pt(ptrScale, 3*ptrScale) // a black dot of the arrow, from its tip
+	a.onMouse(mouseEv{dx: 1, at: time.Now()})
+	first := a.ptr.at
+	js := next()
+	if len(js) != 1 || js[0].wf != "DU" || !black(js, first.Add(in)) {
+		t.Fatalf("%d updates, want the arrow at %v in one DU", len(js), first)
+	}
+	a.onMouse(mouseEv{dx: 50, at: time.Now()}) // on the way: never shown
+	a.onMouse(mouseEv{dx: 100, dy: 100, at: time.Now()})
+	js = next()
+	if black(js, first.Add(in)) || !black(js, a.ptr.at.Add(in)) {
+		t.Errorf("want it gone from %v and at %v", first, a.ptr.at)
+	}
+	for _, j := range js {
+		if mid := first.Add(image.Pt(50, 0)).Add(in); mid.In(j.img.Rect) && j.img.Rect.Dx() < 100 {
+			t.Errorf("an update at %v, where it only passed", j.img.Rect)
+		}
+	}
+	// Still a while, it goes.
+	a.ptr.moved = time.Now().Add(-ptrHide - time.Second)
+	a.ptrTick()
+	if js = next(); a.ptr.shown || black(js, a.ptr.at.Add(in)) || len(js) == 0 {
+		t.Errorf("shown %v after %v still, %d updates", a.ptr.shown, ptrHide, len(js))
+	}
+}
+
+// Over grays the fast waveform rounds what's under the pointer: once it
+// rests, where it's been gets a grayscale update.
+func TestPointerCleansUp(t *testing.T) {
+	a := mouseApp(&mouseProg{})
+	for i := range a.C.Pix {
+		a.C.Pix[i] = 0x80
+	}
+	a.onMouse(mouseEv{dx: 1, at: time.Now()})
+	a.flush()
+	a.blitting = false
+	<-a.jobs
+	if len(a.ptr.trail) != 1 {
+		t.Fatalf("%d areas to clean up, want 1", len(a.ptr.trail))
+	}
+	a.ptrTick() // just moved: not yet
+	if len(a.dirty) != 0 {
+		t.Errorf("cleaned up at once: %v", a.dirty)
+	}
+	a.ptr.moved = time.Now().Add(-ptrRest - time.Millisecond)
+	a.ptrTick()
+	a.flush()
+	if j := <-a.jobs; j.wf != "GL16" || !ptrBox(a.ptr.at).In(j.img.Rect) || len(a.ptr.trail) != 0 {
+		t.Errorf("%s at %v, want a grayscale update where it is", j.wf, j.img.Rect)
+	}
+}
+
+// The arrow: black inside a white edge, its tip where the pointer is,
+// on the part of it in the blit only.
+func TestStampPointer(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 60, 40))
+	for i := range img.Pix {
+		img.Pix[i] = 0x80
+	}
+	stampPointer(img, image.Pt(10, 10))
+	stampPointer(img, image.Pt(55, 35)) // cut off at the corner
+	for _, c := range []struct {
+		x, y int
+		want uint8
+	}{
+		{10, 10, White},                          // the tip: its white edge
+		{10 + ptrScale, 10 + 3*ptrScale, Black},  // inside
+		{9, 10, 0x80},                            // left of it
+		{10 + 6*ptrScale, 10 + 2*ptrScale, 0x80}, // right of its slope
+		{59, 39, White},                          // the other's, as far as it goes
+	} {
+		if got := img.GrayAt(c.x, c.y).Y; got != c.want {
+			t.Errorf("(%d,%d) = %#x, want %#x", c.x, c.y, got, c.want)
+		}
+	}
+}

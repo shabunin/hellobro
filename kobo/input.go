@@ -22,6 +22,7 @@ import (
 const (
 	evSyn = 0x00
 	evKey = 0x01
+	evRel = 0x02
 	evAbs = 0x03
 
 	synReport  = 0x00
@@ -32,6 +33,11 @@ const (
 	btnStylus     = 0x14b // the pen's buttons
 	btnStylus2    = 0x14c
 	keyPower      = 116
+	btnMouse      = 0x110 // a mouse's buttons: left, right, middle, and five more
+	btnMouseLast  = 0x117
+
+	relX = 0x00
+	relY = 0x01
 
 	absX            = 0x00
 	absY            = 0x01
@@ -50,8 +56,8 @@ const (
 var inputDir = EnvOr("HELLOBRO_INPUT_DIR", "/dev/input") // overridable for testing
 
 type inputDev struct {
-	name, handler    string
-	keyBits, absBits []string
+	name, handler             string
+	keyBits, absBits, relBits []string
 }
 
 func (d inputDev) path() string { return filepath.Join(inputDir, d.handler) }
@@ -61,6 +67,12 @@ func (d inputDev) isKeyboard() bool {
 }
 
 func (d inputDev) isTouch() bool { return hasBit(d.absBits, absMTPositionX) }
+
+// isMouse: it moves a pointer (a mouse, a trackpad as a mouse) and has
+// the button.
+func (d inputDev) isMouse() bool {
+	return hasBit(d.relBits, relX) && hasBit(d.relBits, relY) && hasBit(d.keyBits, btnMouse)
+}
 
 // hasMediaKeys: e.g. Bluetooth headphones' play/pause buttons (AVRCP).
 func (d inputDev) hasMediaKeys() bool {
@@ -72,8 +84,12 @@ func (d inputDev) role() string {
 	switch {
 	case d.isTouch():
 		return "touch + pen"
+	case d.isKeyboard() && d.isMouse():
+		return "keyboard + mouse"
 	case d.isKeyboard():
 		return "keyboard"
+	case d.isMouse():
+		return "mouse"
 	case d.hasMediaKeys():
 		return "media buttons"
 	case strings.Contains(strings.ToLower(d.name), "accel"):
@@ -119,6 +135,8 @@ func inputDevices() []inputDev {
 			d.keyBits = strings.Fields(strings.TrimPrefix(line, "B: KEY="))
 		case strings.HasPrefix(line, "B: ABS="):
 			d.absBits = strings.Fields(strings.TrimPrefix(line, "B: ABS="))
+		case strings.HasPrefix(line, "B: REL="):
+			d.relBits = strings.Fields(strings.TrimPrefix(line, "B: REL="))
 		}
 	}
 	flush()
@@ -435,15 +453,16 @@ type KeyMsg struct {
 	at        time.Time
 }
 
-// watchKeyboards polls for keyboards and starts a reader for each new one.
-// Bluetooth keyboards appear as ordinary input devices once paired.
-func watchKeyboards(out chan<- KeyMsg) {
+// watchKeyboards polls for keyboards and mice and starts a reader for
+// each new one. Bluetooth ones appear as ordinary input devices once
+// paired. One reader a device: a keyboard with a trackpad in it is both.
+func watchKeyboards(out chan<- KeyMsg, mice chan<- mouseEv) {
 	var mu sync.Mutex
 	open := map[string]bool{}
 	for {
 		for _, d := range inputDevices() {
-			media := !d.isKeyboard()
-			if media && !d.hasMediaKeys() {
+			kbd, mouse := d.isKeyboard(), d.isMouse()
+			if !kbd && !mouse && !d.hasMediaKeys() {
 				continue
 			}
 			path := d.path()
@@ -455,31 +474,61 @@ func watchKeyboards(out chan<- KeyMsg) {
 				continue
 			}
 			go func(name string) {
+				f, err := openGrabbed(path)
 				defer func() {
 					mu.Lock()
 					delete(open, path)
 					mu.Unlock()
-					if !media {
+					if err != nil { // it never came: its node isn't made yet, say
+						return
+					}
+					if kbd {
 						out <- KeyMsg{Gone: name}
 					}
+					if mouse {
+						mice <- mouseEv{gone: name}
+					}
 				}()
-				f, err := openGrabbed(path)
 				if err != nil {
-					log.Printf("open keyboard %s: %v", path, err)
+					log.Printf("open %s %s: %v", d.role(), path, err)
 					return
 				}
 				defer f.Close()
-				if media {
-					log.Printf("media buttons: %s", name)
-				} else {
+				if kbd {
 					out <- KeyMsg{Connected: name}
 				}
+				if mouse {
+					mice <- mouseEv{connected: name}
+				}
+				if !kbd && !mouse {
+					log.Printf("media buttons: %s", name)
+				}
+				var m mouseEv // this report's, so far
 				err = readEvents(f, func(typ, code uint16, val int32) {
-					if typ == evKey {
+					switch {
+					case typ == evKey && code >= btnMouse && code <= btnMouseLast:
+						if mouse && val != 2 {
+							m.buttons = append(m.buttons, mouseButton{int(code - btnMouse), val != 0})
+						}
+					case typ == evKey:
 						out <- KeyMsg{Code: code, Value: val, Dev: name, at: time.Now()}
+					case typ == evRel && mouse:
+						switch code {
+						case relX:
+							m.dx += val
+						case relY:
+							m.dy += val
+						}
+					case typ == evSyn && code == synReport && mouse:
+						if m.dx != 0 || m.dy != 0 || len(m.buttons) > 0 {
+							m.at = time.Now()
+							mice <- m
+						}
+						m = mouseEv{}
 					}
 				})
-				log.Printf("keyboard %s: %v", path, err)
+				log.Printf("%s %s: %v", d.role(), path, err)
+				err = nil // it was there
 			}(d.name)
 		}
 		time.Sleep(2 * time.Second)

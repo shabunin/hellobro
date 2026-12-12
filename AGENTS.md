@@ -21,7 +21,8 @@ run they freeze Nickel and draw an e-ink UI through FBInk.
 - `wm/`: the window manager's tree and i3's commands, IPC views and
   saving: no drawing, tested on its own
 - `cmd/brotools/`: diagnostics, only installed when asked for
-- `kobo/`: screen, input, frame, sleep: what the apps share
+- `kobo/`: screen, input (touch, keyboards, a mouse's pointer), frame,
+  sleep: what the apps share
 - `audio/`, `radio/`, `share/`: Bluetooth audio, Wi-Fi/BT, the SSH/SFTP server
 - `server/`: a test SSH server (wish), its own Go module
 - `harness/`: runs the ARM binary under qemu-arm with fake hardware
@@ -84,6 +85,9 @@ harness/relay.sh OUT                  # the relay, sshd playing the VPS
   `alpine.img` in APP_EXTRA.
   `tiling`, `ipc` (`HELLOBRO_MSG=` a PC build of hellobro named
   hellobro-msg), `layout` then `restore` are the window manager's.
+  `mouse` is a Bluetooth trackpad's (`mouse_move()`, `mouse_click()`:
+  there's no mouse till a feed uses one), `FAKE_SNAP_AREA=1000` for its
+  pointer's small updates, as `touchmarks`.
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).
@@ -226,6 +230,9 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
   Tab and the arrows reach them; Enter on a button is a tap on it. The
   focus ring is stamped at blit time (`kobo/ring.go`), never drawn into
   the canvas.
+- A mouse is a finger (`kobo/pointer.go`): its button comes to the
+  Program as a touch where the pointer is, so nothing in a window knows
+  of it. The pointer is stamped at blit time, as the focus ring is.
 - Tests sit next to the code (`*_test.go`). Parsers and logic get table
   tests.
 - User-facing text is short and lower-key, like the rest of the UI.

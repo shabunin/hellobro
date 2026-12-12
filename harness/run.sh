@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs hellobro or brotools on the PC under qemu-arm, as if on the Kobo: a fake FBInk
 # (fakefbink.py) keeps the screen in OUT/screen and snapshots big updates as
-# PNGs, a feed plays touch and keyboard input into FIFOs, and fake devices,
+# PNGs, a feed plays touch and keyboard input into FIFOs (a mouse's too, once
+# a feed moves it: there's none till then), and fake devices,
 # Nickel settings and frontlight stand in for the rest. The app's log goes
 # to OUT/stdout.txt, its files (ssh.conf, keys, known_hosts) to OUT/app.
 #
@@ -47,7 +48,7 @@ cp "$APP" "$OUT/app/$NAME"; cp "$H/ssh.conf" "$OUT/app/"
 mkdir "$OUT/battery"; for f in capacity=71 status=Discharging health=Good type=Battery current_now=2708 voltage_now=4057300 temp=310 time_to_empty_now=25800 time_to_full_now=3932100; do
 	echo "${f#*=}" > "$OUT/battery/${f%%=*}"
 done
-touch "$OUT/ntx_io"; printf ' gpio-356 (                    |Power               ) in  hi    \n' > "$OUT/gpio"; mkfifo "$OUT/input/event2" "$OUT/input/event4"
+touch "$OUT/ntx_io"; printf ' gpio-356 (                    |Power               ) in  hi    \n' > "$OUT/gpio"; mkfifo "$OUT/input/event2" "$OUT/input/event4" "$OUT/input/event5"
 MPRIS_ENV=""
 if [ "${MPRIS:-}" = 1 ]; then
 	(cd "$H/.." && go build -o "$OUT/mpris" ./harness/mpris)
