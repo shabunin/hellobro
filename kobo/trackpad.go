@@ -10,8 +10,8 @@ package kobo
 // we ask as the driver does, and read that.
 //
 // Its fingers then are ours to make sense of: one moves the pointer, its
-// click is the button, two going up or down are a finger dragged where
-// the pointer is (so what a finger scrolls, they scroll), two or three
+// click is the button, two going together are a finger dragged where
+// the pointer is (so what a finger scrolls, they scroll), three or more
 // swiped together are a swipe the Program gets (Swiper). Off
 // (SetTrackpadSwipes), it's the plain mouse again.
 
@@ -39,15 +39,15 @@ const (
 	// them, are 400 an inch.
 	padCounts = 400 / (47.6 * 25.4)
 	padSlack  = 8   // units a finger moves before it counts: resting, it trembles
-	padSwipe  = 600 // units fingers go together for a swipe: 13 mm
-	padRoll   = 100 // units two go up or down before they scroll: 2 mm,
+	padSwipe  = 600 // units three fingers go together for a swipe: 13 mm
+	padRoll   = 100 // units two go together before they scroll: 2 mm,
 
 	// and this long together: a third coming down a moment after them is
 	// three swiping.
 	padRollWait = 50 * time.Millisecond
 )
 
-// Swiper is a Program that takes a trackpad's swipes: fingers (two or
+// Swiper is a Program that takes a trackpad's swipes: fingers (three or
 // more) gone together to dir, (-1, 0) left, (0, -1) up. One comes for
 // each time they come down.
 type Swiper interface {
@@ -312,7 +312,7 @@ type padState struct {
 	sx, sy  float64             // how far they've gone
 	swiped  bool                // they've swiped, or scrolled: nothing more till all lift
 	rolling bool                // two are scrolling
-	ry      float64             // what of that was less than a unit
+	rx, ry  float64             // what of that was less than a unit
 }
 
 // report takes a report of the fingers: four bytes (the click in the
@@ -384,11 +384,12 @@ func (s *padState) report(b []byte, at time.Time) []mouseEv {
 		s.fx, s.fy = s.fx-float64(m.dx), s.fy-float64(m.dy)
 	case s.rolling:
 		if common > 0 {
+			s.rx += float64(sum.X) / float64(common)
 			s.ry += float64(sum.Y) / float64(common)
 		}
-		if dy := int32(s.ry); dy != 0 {
-			s.ry -= float64(dy)
-			out = append(out, mouseEv{roll: rollMove, dy: dy, at: at})
+		if dx, dy := int32(s.rx), int32(s.ry); dx != 0 || dy != 0 {
+			s.rx, s.ry = s.rx-float64(dx), s.ry-float64(dy)
+			out = append(out, mouseEv{roll: rollMove, dx: dx, dy: dy, at: at})
 		}
 	default:
 		if n != s.n {
@@ -410,9 +411,11 @@ func (s *padState) report(b []byte, at time.Time) []mouseEv {
 		}
 		var dir image.Point
 		switch {
-		case n == 2 && ay >= padRoll && ay >= 2*ax && at.Sub(s.since) >= padRollWait: // up or down: they scroll
-			s.rolling, s.ry = true, 0
-			out = append(out, mouseEv{roll: rollStart, at: at}, mouseEv{roll: rollMove, dy: int32(s.sy), at: at})
+		case n == 2: // they scroll, whichever way they go; never a swipe
+			if max(ax, ay) >= padRoll && at.Sub(s.since) >= padRollWait {
+				s.rolling, s.rx, s.ry = true, 0, 0
+				out = append(out, mouseEv{roll: rollStart, at: at}, mouseEv{roll: rollMove, dx: int32(s.sx), dy: int32(s.sy), at: at})
+			}
 			return append(first, emit(out, m)...)
 		case ax >= padSwipe && ax >= 2*ay:
 			dir.X = sign(s.sx)

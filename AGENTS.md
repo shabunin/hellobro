@@ -242,7 +242,7 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
   of it. The pointer is stamped at blit time, as the focus ring is.
   A Magic Trackpad's fingers (`kobo/trackpad.go`) become that mouse's
   reports; two scrolling are a second finger dragged at the pointer,
-  and swipes of two or three the Program's (`Swiper`).
+  and swipes of three the Program's (`Swiper`).
 - Tests sit next to the code (`*_test.go`). Parsers and logic get table
   tests.
 - User-facing text is short and lower-key, like the rest of the UI.

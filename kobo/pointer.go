@@ -31,8 +31,8 @@ const (
 	rollScale = 0.25
 )
 
-// A trackpad's scroll (mouseEv.roll): it starts, goes on by dy of its
-// units, ends.
+// A trackpad's scroll (mouseEv.roll): it starts, goes on by dx and dy
+// of its units, ends.
 const (
 	rollStart = iota + 1
 	rollMove
@@ -73,7 +73,7 @@ type mouseEv struct {
 	connected, gone string
 	fingers         int         // a swipe: how many,
 	dir             image.Point // and which way: one of -1, 1 across or down
-	roll            int         // a scroll: rollStart, rollMove (dy of it), rollEnd
+	roll            int         // a scroll: rollStart, rollMove (dx, dy of it), rollEnd
 	at              time.Time
 }
 
@@ -93,7 +93,8 @@ type pointer struct {
 	moved   time.Time         // when it last moved, or its button did
 	down    bool              // the button's held: a finger there
 	rolling bool              // a trackpad's scrolling,
-	rollY   float64           // this far, in pixels;
+	rollX   float64           // this far, in pixels,
+	rollY   float64           // across and down;
 	rollGo  bool              // far enough: a finger's down for it,
 	rollAt  image.Point       // here
 	speed   float64           // pixels a count; 0: ptrSpeed
@@ -208,7 +209,7 @@ func (a *App) ptrButton(down bool, at time.Time) {
 }
 
 // ptrRoll is a trackpad's two fingers scrolling: a finger down where the
-// pointer is, dragged up or down as they go, lifted when they lift. So
+// pointer is, dragged as they go, lifted when they lift. So
 // what a finger's swipe scrolls, they do, the way it does. The finger
 // comes down once they've gone further than a tap may: lifted before,
 // they're nothing.
@@ -216,18 +217,19 @@ func (a *App) ptrRoll(m mouseEv) {
 	p := &a.ptr
 	switch {
 	case m.roll == rollStart && !p.rolling && !p.down:
-		p.rolling, p.rollGo, p.rollY = true, false, 0
+		p.rolling, p.rollGo, p.rollX, p.rollY = true, false, 0, 0
 	case m.roll == rollMove && p.rolling:
+		p.rollX += float64(m.dx) * rollScale
 		p.rollY += float64(m.dy) * rollScale
 		if !p.rollGo {
-			if math.Abs(p.rollY) <= tapSlop {
+			if math.Hypot(p.rollX, p.rollY) <= tapSlop {
 				return
 			}
 			p.rollGo, p.rollAt = true, p.at
 			a.touchAt(TouchEv{Kind: TouchDown, slot: rollSlot, At: m.at}, p.at)
 		}
 		b := a.C.Bounds()
-		at := image.Pt(p.at.X, min(max(p.at.Y+int(p.rollY), b.Min.Y), b.Max.Y-1))
+		at := image.Pt(min(max(p.at.X+int(p.rollX), b.Min.X), b.Max.X-1), min(max(p.at.Y+int(p.rollY), b.Min.Y), b.Max.Y-1))
 		if at != p.rollAt {
 			p.rollAt = at
 			a.touchAt(TouchEv{Kind: TouchMove, slot: rollSlot, At: m.at}, at)

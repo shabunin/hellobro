@@ -566,18 +566,19 @@ func (a *bro) pairUp(g *kobo.Gesture) bool {
 	return true
 }
 
-// Swipe is a Magic Trackpad's fingers swiped together: two to the left
+// Swipe is a Magic Trackpad's three fingers swiped together: to the left
 // the next workspace, to the right the one before, as two on the screen
-// are; three up the workspaces, three down those away again.
+// are (the trackpad's two scroll); up the workspaces, down those away
+// again.
 func (a *bro) Swipe(fingers int, dir image.Point) {
 	switch {
 	case a.Locked() || a.Calibrating():
-	case fingers == 2 && dir.X != 0 && !a.overlay():
+	case fingers == 3 && dir.X != 0 && !a.overlay():
 		to := "next"
 		if dir.X > 0 {
 			to = "prev"
 		}
-		log.Printf("trackpad: two fingers: workspace %s", to)
+		log.Printf("trackpad: three fingers: workspace %s", to)
 		a.wmRun("workspace " + to)
 	case fingers == 3 && dir.Y < 0 && !a.overlay():
 		log.Print("trackpad: three fingers up: the workspaces")

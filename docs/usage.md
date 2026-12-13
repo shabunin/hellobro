@@ -222,15 +222,15 @@ far to three times.
 
 An Apple Magic Trackpad (the one charged by a cable, over Bluetooth)
 gives its fingers too: one moves the pointer, its click is the button
-(held by a thumb, another finger drags). Two going up or down scroll
-what's under the pointer: they're a finger dragged there, so whatever a
-finger's swipe scrolls they do, the way it does (a list as they go; a
-book, or a terminal, its output's lines too, when they lift), the
-pointer staying put. Swiped
-together, two to the left go to the next workspace, to the right to the
-one before, as two on the screen do; three up show the workspaces,
-three down put them away. A swipe is 13 mm, once for each time the
-fingers come down.
+(held by a thumb, another finger drags). Two going together scroll
+what's under the pointer, whichever way they go: they're a finger
+dragged there, so whatever a finger's swipe does they do, the way it
+does (a list as they go; a terminal, its output's lines too, when they
+lift; across, a book's page turned, a zoomed page moved), the pointer
+staying put. Three swiped together to the left go to the next
+workspace, to the right to the one before, as two on the screen do;
+three up show the workspaces, three down put them away. A swipe is
+13 mm, once for each time the fingers come down.
 The Kobo's kernel is older than the trackpad's driver, so hellobro asks
 it for its fingers itself and reads them from the kernel's HID debug
 file; Settings, **A Magic Trackpad's fingers**, off, leaves it the plain
@@ -592,7 +592,9 @@ ended is noted above it.
   finger going up goes on again, and any key typed shows the screen as
   it is. What's selected and copied there is what shows. On a
   full-screen program without the mouse (less, man) the steps are
-  arrow keys, as in xterm.
+  arrow keys, as in xterm. Swiped across, it's the wheel's other way,
+  for a program that asked for the mouse; nothing else there goes
+  sideways.
 - Ctrl+= / Ctrl+- / Ctrl+0: font size, the terminal in focus's: the
   others keep theirs. A new terminal takes the size last set. Each
   window's is kept with the layout in `hellobro.json`.

@@ -284,4 +284,12 @@ func TestPointerRoll(t *testing.T) {
 	if len(p.got) != 0 || len(p.taps) != 0 {
 		t.Errorf("a short one: touches %v taps %v", p.got, p.taps)
 	}
+	// Across goes as up and down do.
+	p.got, p.at = nil, nil
+	a.onMouse(mouseEv{roll: rollStart, at: now})
+	a.onMouse(mouseEv{roll: rollMove, dx: 400, dy: -40, at: now})
+	a.onMouse(mouseEv{roll: rollEnd, at: now.Add(200 * time.Millisecond)})
+	if want := []image.Point{at, at.Add(image.Pt(100, -10))}; !slices.Equal(p.at, want) || a.ptr.at != at {
+		t.Errorf("across: at %v, want %v", p.at, want)
+	}
 }

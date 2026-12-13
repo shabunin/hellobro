@@ -1574,6 +1574,8 @@ func (a *bro) termTap(p image.Point) {
 // lines that scrolled off come back, a finger going down, and go again,
 // going up, as a page under it would; on the alternate screen there are
 // none, and the steps are arrow keys (a pager's lines, as xterm has it).
+// Across, it's the wheel's other way, for a program that asked: nothing
+// else here goes sideways.
 func (a *bro) termSwipe(from, to image.Point) bool {
 	t := a.term()
 	if t != nil && !t.connected() { // the launcher's list scrolls itself
@@ -1583,9 +1585,22 @@ func (a *bro) termSwipe(from, to image.Point) bool {
 	if t == nil || !t.connected() || !ok {
 		return false
 	}
-	dy := to.Y - from.Y
+	dx, dy := to.X-from.X, to.Y-from.Y
+	if steps := kobo.Abs(dx) / a.face(t).ch; steps > 0 && kobo.Abs(dx) >= 2*kobo.Abs(dy) {
+		if t.mouse.Load() == 0 {
+			return false
+		}
+		button := uv.MouseWheelLeft // finger moves right: what's to the left comes
+		if dx < 0 {
+			button = uv.MouseWheelRight
+		}
+		for range min(20, steps) {
+			t.emu.SendMouse(uv.MouseWheelEvent(uv.Mouse{X: x, Y: y, Button: button}))
+		}
+		return true
+	}
 	steps := kobo.Abs(dy) / a.face(t).ch
-	if steps == 0 || kobo.Abs(dy) < 2*kobo.Abs(to.X-from.X) {
+	if steps == 0 || kobo.Abs(dy) < 2*kobo.Abs(dx) {
 		return false
 	}
 	switch {

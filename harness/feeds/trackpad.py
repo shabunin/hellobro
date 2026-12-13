@@ -1,10 +1,11 @@
 # An Apple Magic Trackpad's fingers (FAKE_SNAP_AREA=1000 for the
 # pointer's small updates): one moves the pointer, to the launcher's
 # Books, and its click opens them; a shell on workspace 2; two fingers
-# swiped right the workspace before, left the next; three up the
-# workspaces, three down those away; two up or down scroll what's
-# under the pointer: the shell's lines that scrolled off, the settings'
-# list.
+# scroll what's under the pointer, whichever way they go: the shell's
+# lines that scrolled off, a program's wheel across once it asked for
+# the mouse (cat shows what it's sent), the settings' list; three swiped
+# right the workspace before, left the next, up the workspaces, down
+# those away.
 # app: hellobro
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -24,9 +25,13 @@ keys("seq 1 120\n"); time.sleep(2.5)                  # more than the screen hol
 pad_swipe(2, 0, 1600); time.sleep(3)                  # two fingers down over it: the lines that scrolled off, back
 pad_swipe(2, 0, -600); time.sleep(3)                  # up: some of the way on
 keys("\n"); time.sleep(2)                             # a key: the screen as it is
-pad_swipe(2, 900, 30); time.sleep(3)                  # two fingers right: the one before, the books
-pad_swipe(2, -900, -30); time.sleep(3)                # left: the next, the shell
-pad_swipe(2, 200, 0); time.sleep(1.5)                 # not far: nothing
+pad_swipe(2, 900, 30); time.sleep(2)                  # two fingers right: a finger dragged across, nothing here
+keys("printf '\\033[?1000h\\033[?1006h'; cat -v\n"); time.sleep(2)  # a program that asks for the mouse
+pad_swipe(2, -900, 30); time.sleep(3)                 # two left: its wheel, to the right
+pad_swipe(2, 600, 0); time.sleep(3)                   # two right: to the left
+pad_swipe(3, 900, 30); time.sleep(3)                  # three fingers right: the workspace before, the books
+pad_swipe(3, -900, -30); time.sleep(3)                # left: the next, the shell
+pad_swipe(3, 200, 0); time.sleep(1.5)                 # not far: nothing
 pad_swipe(3, 20, -900); time.sleep(3)                 # three up: the workspaces
 pad_swipe(3, 0, 900); time.sleep(2.5)                 # three down: away
 gui("settings"); time.sleep(1)                        # beside the shell, or under it

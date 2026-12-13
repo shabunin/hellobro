@@ -85,13 +85,13 @@ func feed(s *padState, click bool, n int, step image.Point, at ...[3]int) (dx, d
 }
 
 // rolls is the scroll in evs: how many starts and ends, and how far.
-func rolls(evs []mouseEv) (starts, ends, dy int) {
+func rolls(evs []mouseEv) (starts, ends int, far image.Point) {
 	for _, m := range evs {
 		switch m.roll {
 		case rollStart:
 			starts++
 		case rollMove:
-			dy += int(m.dy)
+			far = far.Add(image.Pt(int(m.dx), int(m.dy)))
 		case rollEnd:
 			ends++
 		}
@@ -158,13 +158,14 @@ func TestPadSwipes(t *testing.T) {
 		fingers [][3]int
 		want    []mouseEv
 	}{
-		{"two left", image.Pt(-40, 3), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, []mouseEv{{fingers: 2, dir: image.Pt(-1, 0)}}},
-		{"two right", image.Pt(40, -3), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, []mouseEv{{fingers: 2, dir: image.Pt(1, 0)}}},
+		{"three left", image.Pt(-40, 3), [][3]int{{1, 0, 0}, {2, 600, 100}, {5, 1200, 0}}, []mouseEv{{fingers: 3, dir: image.Pt(-1, 0)}}},
+		{"three right", image.Pt(40, -3), [][3]int{{1, 0, 0}, {2, 600, 100}, {5, 1200, 0}}, []mouseEv{{fingers: 3, dir: image.Pt(1, 0)}}},
 		{"three up", image.Pt(2, -40), [][3]int{{1, 0, 900}, {2, 600, 800}, {5, 1200, 900}}, []mouseEv{{fingers: 3, dir: image.Pt(0, -1)}}},
 		{"three down", image.Pt(0, 40), [][3]int{{1, 0, 0}, {2, 600, 0}, {5, 1200, 0}}, []mouseEv{{fingers: 3, dir: image.Pt(0, 1)}}},
 		{"two up: a scroll", image.Pt(0, -40), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
-		{"two, not far", image.Pt(-10, 0), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
-		{"two, askew", image.Pt(-30, 30), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
+		{"two left: a scroll too", image.Pt(-40, 3), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
+		{"three, not far", image.Pt(-10, 0), [][3]int{{1, 0, 0}, {2, 600, 100}, {5, 1200, 0}}, nil},
+		{"three, askew", image.Pt(-30, 30), [][3]int{{1, 0, 0}, {2, 600, 100}, {5, 1200, 0}}, nil},
 	} {
 		var s padState
 		dx, dy, evs := feed(&s, false, 30, c.step, c.fingers...)
@@ -182,18 +183,22 @@ func TestPadSwipes(t *testing.T) {
 // nothing; then there's another.
 func TestPadSwipeOnce(t *testing.T) {
 	var s padState
-	two := [][3]int{{1, 1000, 0}, {2, 1600, 100}}
-	if _, _, evs := feed(&s, false, 30, image.Pt(-40, 0), two...); len(swipes(evs)) != 1 {
+	three := [][3]int{{1, 1000, 0}, {2, 1600, 100}, {5, 2200, 0}}
+	if _, _, evs := feed(&s, false, 30, image.Pt(-40, 0), three...); len(swipes(evs)) != 1 {
 		t.Fatalf("swipes %v", swipes(evs))
 	}
-	if _, _, evs := feed(&s, false, 30, image.Pt(-40, 0), [3]int{1, -200, 0}, [3]int{2, 400, 100}); len(evs) != 0 {
+	if _, _, evs := feed(&s, false, 30, image.Pt(-40, 0), [3]int{1, -200, 0}, [3]int{2, 400, 100}, [3]int{5, 1000, 0}); len(evs) != 0 {
 		t.Errorf("going on: %v", evs)
 	}
-	if dx, dy, evs := feed(&s, false, 10, image.Pt(-40, 0), [3]int{2, -800, 100}); dx != 0 || dy != 0 || len(evs) != 0 {
+	// Two of them left, then one: no scroll, and the pointer stays.
+	if _, _, evs := feed(&s, false, 10, image.Pt(-40, 0), [3]int{1, -1400, 0}, [3]int{2, -800, 100}); len(evs) != 0 {
+		t.Errorf("two still down: %v", evs)
+	}
+	if dx, dy, evs := feed(&s, false, 10, image.Pt(-40, 0), [3]int{2, -1200, 100}); dx != 0 || dy != 0 || len(evs) != 0 {
 		t.Errorf("the last finger: %v", evs)
 	}
 	s.report(padBytes(false), time.Now())
-	if _, _, evs := feed(&s, false, 30, image.Pt(40, 0), two...); len(swipes(evs)) != 1 {
+	if _, _, evs := feed(&s, false, 30, image.Pt(40, 0), three...); len(swipes(evs)) != 1 {
 		t.Errorf("again: swipes %v", swipes(evs))
 	}
 	// Three land one after another: the two first don't make a swipe of
@@ -220,19 +225,19 @@ func TestMagicPad(t *testing.T) {
 	}
 }
 
-// Two fingers going up or down scroll, from 2 mm on, till they lift;
-// what they do after across is no swipe, and a click ends it first.
+// Two fingers going together scroll, from 2 mm on, whichever way, till
+// they lift; they never swipe, and a click ends it first.
 func TestPadRoll(t *testing.T) {
 	var s padState
 	two := [][3]int{{1, 1000, 0}, {2, 1600, 100}}
 	dx, dy, evs := feed(&s, false, 30, image.Pt(2, -20), two...)
 	starts, ends, far := rolls(evs)
-	if want := -(600 - padSlack); dx != 0 || dy != 0 || starts != 1 || ends != 0 || far != want || len(swipes(evs)) != 0 || evs[0].roll != rollStart {
-		t.Errorf("two up 600: pointer %d,%d, %d starts %d ends, %d far (want %d), swipes %v", dx, dy, starts, ends, far, want, swipes(evs))
+	if want := image.Pt(60-padSlack, -(600 - padSlack)); dx != 0 || dy != 0 || starts != 1 || ends != 0 || far != want || len(swipes(evs)) != 0 || evs[0].roll != rollStart {
+		t.Errorf("two up 600: pointer %d,%d, %d starts %d ends, %v far (want %v), swipes %v", dx, dy, starts, ends, far, want, swipes(evs))
 	}
 	_, _, evs = feed(&s, false, 30, image.Pt(-40, 0), [3]int{1, 1060, -600}, [3]int{2, 1660, -500})
-	if len(swipes(evs)) != 0 {
-		t.Errorf("across, still down: swipes %v", swipes(evs))
+	if _, _, far := rolls(evs); far != image.Pt(-(1200-2*padSlack), 0) || len(swipes(evs)) != 0 { // the tremble taken off, turning back
+		t.Errorf("then across: %v far, swipes %v", far, swipes(evs))
 	}
 	evs = s.report(padBytes(false), padTick())
 	if len(evs) != 1 || evs[0].roll != rollEnd {
