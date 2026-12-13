@@ -2,7 +2,8 @@
 # pointer's small updates): one moves the pointer, to the launcher's
 # Books, and its click opens them; a shell on workspace 2; two fingers
 # swiped right the workspace before, left the next; three up the
-# workspaces, three down those away.
+# workspaces, three down those away; two up or down scroll the
+# settings' list under the pointer.
 # app: hellobro
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -23,4 +24,9 @@ pad_swipe(2, -900, -30); time.sleep(3)                # left: the next, the shel
 pad_swipe(2, 200, 0); time.sleep(1.5)                 # not far: nothing
 pad_swipe(3, 20, -900); time.sleep(3)                 # three up: the workspaces
 pad_swipe(3, 0, 900); time.sleep(2.5)                 # three down: away
+gui("settings"); time.sleep(1)                        # beside the shell, or under it
+pad_swipe(1, units(W * 3 // 4 - bx), units(H * 3 // 4 - by)); time.sleep(1.5)  # the pointer over its list
+pad_swipe(2, 10, -1600); time.sleep(3)                # two fingers up: a finger dragged up there, the list scrolled
+pad_swipe(2, 0, 800); time.sleep(3)                   # and down: back some
+pad_swipe(2, 0, 90); time.sleep(1.5)                  # too short: nothing, no tap
 exit_app()

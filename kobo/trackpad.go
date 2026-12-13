@@ -10,9 +10,10 @@ package kobo
 // we ask as the driver does, and read that.
 //
 // Its fingers then are ours to make sense of: one moves the pointer, its
-// click is the button, two or three swiped together are a swipe the
-// Program gets (Swiper). Off (SetTrackpadSwipes), it's the plain mouse
-// again.
+// click is the button, two going up or down are a finger dragged where
+// the pointer is (so what a finger scrolls, they scroll), two or three
+// swiped together are a swipe the Program gets (Swiper). Off
+// (SetTrackpadSwipes), it's the plain mouse again.
 
 import (
 	"errors"
@@ -39,6 +40,11 @@ const (
 	padCounts = 400 / (47.6 * 25.4)
 	padSlack  = 8   // units a finger moves before it counts: resting, it trembles
 	padSwipe  = 600 // units fingers go together for a swipe: 13 mm
+	padRoll   = 100 // units two go up or down before they scroll: 2 mm,
+
+	// and this long together: a third coming down a moment after them is
+	// three swiping.
+	padRollWait = 50 * time.Millisecond
 )
 
 // Swiper is a Program that takes a trackpad's swipes: fingers (two or
@@ -201,6 +207,9 @@ func (t *magicPad) read() {
 		magicPads.Lock()
 		t.reading = false
 		magicPads.Unlock()
+		if s.rolling {
+			t.mice <- mouseEv{roll: rollEnd, at: time.Now()}
+		}
 		if s.click { // it won't come up now
 			t.mice <- mouseEv{buttons: []mouseButton{{0, false}}, at: time.Now()}
 		}
@@ -298,16 +307,19 @@ type padState struct {
 	fingers map[int]image.Point // those down, by the trackpad's number: where each is, the tremble taken off
 	click   bool                // it's pressed down
 	fx, fy  float64             // what of a move was less than a count
-	n       int                 // two or more together, not clicked: how many
+	n       int                 // two or more together, not clicked: how many,
+	since   time.Time           // and since when
 	sx, sy  float64             // how far they've gone
-	swiped  bool                // they've swiped: nothing more till all lift
+	swiped  bool                // they've swiped, or scrolled: nothing more till all lift
+	rolling bool                // two are scrolling
+	ry      float64             // what of that was less than a unit
 }
 
 // report takes a report of the fingers: four bytes (the click in the
 // second), then nine a finger, as hid-magicmouse reads them. It gives
 // the mouse's reports that makes: the pointer moved by one finger (or,
 // clicked, by the one that moves: a thumb may hold it down), the
-// button, a swipe.
+// button, two fingers' scroll, a swipe.
 func (s *padState) report(b []byte, at time.Time) []mouseEv {
 	if len(b) < 4 || b[0] != padReportID || (len(b)-4)%9 != 0 {
 		return nil
@@ -353,7 +365,11 @@ func (s *padState) report(b []byte, at time.Time) []mouseEv {
 		s.click = click
 		m.buttons = []mouseButton{{0, click}}
 	}
-	var out []mouseEv
+	var first, out []mouseEv
+	if s.rolling && (n != 2 || click) { // done: before the button, if that's what ended it
+		s.rolling, s.swiped = false, true
+		first = append(first, mouseEv{roll: rollEnd, at: at})
+	}
 	switch {
 	case n == 0:
 		s.n, s.swiped = 0, false
@@ -366,9 +382,17 @@ func (s *padState) report(b []byte, at time.Time) []mouseEv {
 		s.fy += float64(most.Y) * padCounts
 		m.dx, m.dy = int32(s.fx), int32(s.fy)
 		s.fx, s.fy = s.fx-float64(m.dx), s.fy-float64(m.dy)
+	case s.rolling:
+		if common > 0 {
+			s.ry += float64(sum.Y) / float64(common)
+		}
+		if dy := int32(s.ry); dy != 0 {
+			s.ry -= float64(dy)
+			out = append(out, mouseEv{roll: rollMove, dy: dy, at: at})
+		}
 	default:
 		if n != s.n {
-			s.n, s.sx, s.sy = n, 0, 0
+			s.n, s.sx, s.sy, s.since = n, 0, 0, at
 		}
 		if common > 0 {
 			s.sx += float64(sum.X) / float64(common)
@@ -386,17 +410,21 @@ func (s *padState) report(b []byte, at time.Time) []mouseEv {
 		}
 		var dir image.Point
 		switch {
+		case n == 2 && ay >= padRoll && ay >= 2*ax && at.Sub(s.since) >= padRollWait: // up or down: they scroll
+			s.rolling, s.ry = true, 0
+			out = append(out, mouseEv{roll: rollStart, at: at}, mouseEv{roll: rollMove, dy: int32(s.sy), at: at})
+			return append(first, emit(out, m)...)
 		case ax >= padSwipe && ax >= 2*ay:
 			dir.X = sign(s.sx)
 		case ay >= padSwipe && ay >= 2*ax:
 			dir.Y = sign(s.sy)
 		default:
-			return emit(out, m)
+			return append(first, emit(out, m)...)
 		}
 		s.swiped = true
 		out = append(out, mouseEv{fingers: n, dir: dir, at: at})
 	}
-	return emit(out, m)
+	return append(first, emit(out, m)...)
 }
 
 // emit adds m to out if it says anything.

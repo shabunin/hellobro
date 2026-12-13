@@ -24,6 +24,19 @@ const (
 	ptrHide  = 20 * time.Second       // and this long: it goes, till it's moved again
 
 	mouseSlot = int32(1) << 20 // the button's contact, among the fingers' slots
+	rollSlot  = mouseSlot + 1  // a trackpad's two fingers scrolling: a finger dragged
+
+	// How far that finger goes for the trackpad's: a quarter of a pixel
+	// a unit, a little further on the screen than on the trackpad.
+	rollScale = 0.25
+)
+
+// A trackpad's scroll (mouseEv.roll): it starts, goes on by dy of its
+// units, ends.
+const (
+	rollStart = iota + 1
+	rollMove
+	rollEnd
 )
 
 // ptrShape is the arrow, its tip at the top left: # black, . the white
@@ -60,6 +73,7 @@ type mouseEv struct {
 	connected, gone string
 	fingers         int         // a swipe: how many,
 	dir             image.Point // and which way: one of -1, 1 across or down
+	roll            int         // a scroll: rollStart, rollMove (dy of it), rollEnd
 	at              time.Time
 }
 
@@ -78,6 +92,10 @@ type pointer struct {
 	panelAt image.Point       //
 	moved   time.Time         // when it last moved, or its button did
 	down    bool              // the button's held: a finger there
+	rolling bool              // a trackpad's scrolling,
+	rollY   float64           // this far, in pixels;
+	rollGo  bool              // far enough: a finger's down for it,
+	rollAt  image.Point       // here
 	speed   float64           // pixels a count; 0: ptrSpeed
 	trail   []image.Rectangle // where it's been over grays, to clean up
 }
@@ -121,6 +139,7 @@ func (a *App) onMouse(m mouseEv) {
 			delete(p.mice, m.gone)
 		}
 		if len(p.mice) == 0 { // its button can't come up any more
+			a.ptrRoll(mouseEv{roll: rollEnd, at: time.Now()})
 			a.ptrButton(false, time.Now())
 			p.shown = false
 		}
@@ -130,6 +149,10 @@ func (a *App) onMouse(m mouseEv) {
 		if p.down {
 			p.down = false
 			delete(a.gestures, mouseSlot)
+		}
+		if p.rolling {
+			p.rolling, p.rollGo = false, false
+			delete(a.gestures, rollSlot)
 		}
 		return
 	}
@@ -142,6 +165,10 @@ func (a *App) onMouse(m mouseEv) {
 	b := a.C.Bounds()
 	if !p.placed {
 		p.at, p.placed = b.Min.Add(b.Size().Div(2)), true
+	}
+	if m.roll != 0 {
+		a.ptrRoll(m)
+		return
 	}
 	if m.dx != 0 || m.dy != 0 {
 		speed := p.speed
@@ -178,6 +205,40 @@ func (a *App) ptrButton(down bool, at time.Time) {
 		kind = TouchDown
 	}
 	a.touchAt(TouchEv{Kind: kind, slot: mouseSlot, At: at}, p.at)
+}
+
+// ptrRoll is a trackpad's two fingers scrolling: a finger down where the
+// pointer is, dragged up or down as they go, lifted when they lift. So
+// what a finger's swipe scrolls, they do, the way it does. The finger
+// comes down once they've gone further than a tap may: lifted before,
+// they're nothing.
+func (a *App) ptrRoll(m mouseEv) {
+	p := &a.ptr
+	switch {
+	case m.roll == rollStart && !p.rolling && !p.down:
+		p.rolling, p.rollGo, p.rollY = true, false, 0
+	case m.roll == rollMove && p.rolling:
+		p.rollY += float64(m.dy) * rollScale
+		if !p.rollGo {
+			if math.Abs(p.rollY) <= tapSlop {
+				return
+			}
+			p.rollGo, p.rollAt = true, p.at
+			a.touchAt(TouchEv{Kind: TouchDown, slot: rollSlot, At: m.at}, p.at)
+		}
+		b := a.C.Bounds()
+		at := image.Pt(p.at.X, min(max(p.at.Y+int(p.rollY), b.Min.Y), b.Max.Y-1))
+		if at != p.rollAt {
+			p.rollAt = at
+			a.touchAt(TouchEv{Kind: TouchMove, slot: rollSlot, At: m.at}, at)
+		}
+	case m.roll == rollEnd && p.rolling:
+		p.rolling = false
+		if p.rollGo {
+			p.rollGo = false
+			a.touchAt(TouchEv{Kind: TouchUp, slot: rollSlot, At: m.at}, p.rollAt)
+		}
+	}
 }
 
 // ptrSync marks the pointer where the panel has it and where it's to be,

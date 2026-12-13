@@ -57,17 +57,43 @@ func TestPadFingersDecoded(t *testing.T) {
 	}
 }
 
+// padClock is when the next report comes: 11 ms after the last, as the
+// trackpad's do.
+var padClock = time.Now()
+
+func padTick() time.Time {
+	padClock = padClock.Add(11 * time.Millisecond)
+	return padClock
+}
+
 // feed moves fingers by step for n reports, from where at says, and
-// gives what came of it.
+// gives what came of it: how far the pointer went, and all of it.
 func feed(s *padState, click bool, n int, step image.Point, at ...[3]int) (dx, dy int, evs []mouseEv) {
 	for i := 0; i <= n; i++ {
 		var fs [][3]int
 		for _, f := range at {
 			fs = append(fs, [3]int{f[0], f[1] + i*step.X, f[2] + i*step.Y})
 		}
-		for _, m := range s.report(padBytes(click, fs...), time.Now()) {
-			dx, dy = dx+int(m.dx), dy+int(m.dy)
+		for _, m := range s.report(padBytes(click, fs...), padTick()) {
+			if m.roll == 0 {
+				dx, dy = dx+int(m.dx), dy+int(m.dy)
+			}
 			evs = append(evs, m)
+		}
+	}
+	return
+}
+
+// rolls is the scroll in evs: how many starts and ends, and how far.
+func rolls(evs []mouseEv) (starts, ends, dy int) {
+	for _, m := range evs {
+		switch m.roll {
+		case rollStart:
+			starts++
+		case rollMove:
+			dy += int(m.dy)
+		case rollEnd:
+			ends++
 		}
 	}
 	return
@@ -136,6 +162,7 @@ func TestPadSwipes(t *testing.T) {
 		{"two right", image.Pt(40, -3), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, []mouseEv{{fingers: 2, dir: image.Pt(1, 0)}}},
 		{"three up", image.Pt(2, -40), [][3]int{{1, 0, 900}, {2, 600, 800}, {5, 1200, 900}}, []mouseEv{{fingers: 3, dir: image.Pt(0, -1)}}},
 		{"three down", image.Pt(0, 40), [][3]int{{1, 0, 0}, {2, 600, 0}, {5, 1200, 0}}, []mouseEv{{fingers: 3, dir: image.Pt(0, 1)}}},
+		{"two up: a scroll", image.Pt(0, -40), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
 		{"two, not far", image.Pt(-10, 0), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
 		{"two, askew", image.Pt(-30, 30), [][3]int{{1, 1000, 0}, {2, 1600, 100}}, nil},
 	} {
@@ -190,5 +217,36 @@ func TestMagicPad(t *testing.T) {
 	}
 	if (inputDev{name: "A mouse", id: "0005:046d:b01a", sysfs: d.sysfs}).magicPad(nil) != nil {
 		t.Error("a mouse is a trackpad")
+	}
+}
+
+// Two fingers going up or down scroll, from 2 mm on, till they lift;
+// what they do after across is no swipe, and a click ends it first.
+func TestPadRoll(t *testing.T) {
+	var s padState
+	two := [][3]int{{1, 1000, 0}, {2, 1600, 100}}
+	dx, dy, evs := feed(&s, false, 30, image.Pt(2, -20), two...)
+	starts, ends, far := rolls(evs)
+	if want := -(600 - padSlack); dx != 0 || dy != 0 || starts != 1 || ends != 0 || far != want || len(swipes(evs)) != 0 || evs[0].roll != rollStart {
+		t.Errorf("two up 600: pointer %d,%d, %d starts %d ends, %d far (want %d), swipes %v", dx, dy, starts, ends, far, want, swipes(evs))
+	}
+	_, _, evs = feed(&s, false, 30, image.Pt(-40, 0), [3]int{1, 1060, -600}, [3]int{2, 1660, -500})
+	if len(swipes(evs)) != 0 {
+		t.Errorf("across, still down: swipes %v", swipes(evs))
+	}
+	evs = s.report(padBytes(false), padTick())
+	if len(evs) != 1 || evs[0].roll != rollEnd {
+		t.Errorf("lifted: %v", evs)
+	}
+	// Down a little and lifted: nothing.
+	if _, _, evs := feed(&s, false, 8, image.Pt(0, 10), two...); len(evs) != 0 {
+		t.Errorf("two down 80: %v", evs)
+	}
+	s.report(padBytes(false), padTick())
+	// A click while they scroll: the scroll ends, then the button.
+	feed(&s, false, 30, image.Pt(0, 20), two...)
+	evs = s.report(padBytes(true, [3]int{1, 1000, 600}, [3]int{2, 1600, 700}), padTick())
+	if len(evs) != 2 || evs[0].roll != rollEnd || len(evs[1].buttons) != 1 || !evs[1].buttons[0].down {
+		t.Errorf("clicked: %v", evs)
 	}
 }

@@ -2,6 +2,7 @@ package kobo
 
 import (
 	"image"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -248,5 +249,39 @@ func TestStampPointer(t *testing.T) {
 		if got := img.GrayAt(c.x, c.y).Y; got != c.want {
 			t.Errorf("(%d,%d) = %#x, want %#x", c.x, c.y, got, c.want)
 		}
+	}
+}
+
+// A trackpad's scroll is a finger dragged where the pointer is, once
+// it's gone further than a tap may; a short one is nothing.
+func TestPointerRoll(t *testing.T) {
+	p := &mouseProg{}
+	a := mouseApp(p)
+	now := time.Now()
+	a.onMouse(mouseEv{dx: 1, at: now}) // somewhere: mid-screen
+	at := a.ptr.at
+	a.onMouse(mouseEv{roll: rollStart, at: now})
+	a.onMouse(mouseEv{roll: rollMove, dy: -100, at: now}) // 25 px: a tap's still
+	if len(p.got) != 0 {
+		t.Fatalf("a finger already: %v", p.got)
+	}
+	a.onMouse(mouseEv{roll: rollMove, dy: -300, at: now})
+	a.onMouse(mouseEv{roll: rollMove, dy: -400, at: now.Add(100 * time.Millisecond)})
+	a.onMouse(mouseEv{roll: rollEnd, at: now.Add(200 * time.Millisecond)})
+	if want := []int{TouchDown, TouchMove, TouchMove, TouchUp}; !slices.Equal(p.got, want) {
+		t.Errorf("touches %v, want %v", p.got, want)
+	}
+	if want := []image.Point{at, at.Sub(image.Pt(0, 100)), at.Sub(image.Pt(0, 200))}; !slices.Equal(p.at, want) {
+		t.Errorf("at %v, want %v", p.at, want)
+	}
+	if len(p.taps) != 0 || a.ptr.at != at || len(a.gestures) != 0 {
+		t.Errorf("taps %v, the pointer at %v (was %v), %d contacts left", p.taps, a.ptr.at, at, len(a.gestures))
+	}
+	p.got = nil
+	a.onMouse(mouseEv{roll: rollStart, at: now})
+	a.onMouse(mouseEv{roll: rollMove, dy: 100, at: now})
+	a.onMouse(mouseEv{roll: rollEnd, at: now})
+	if len(p.got) != 0 || len(p.taps) != 0 {
+		t.Errorf("a short one: touches %v taps %v", p.got, p.taps)
 	}
 }
