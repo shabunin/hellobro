@@ -224,8 +224,9 @@ An Apple Magic Trackpad (the one charged by a cable, over Bluetooth)
 gives its fingers too: one moves the pointer, its click is the button
 (held by a thumb, another finger drags). Two going up or down scroll
 what's under the pointer: they're a finger dragged there, so whatever a
-finger's swipe scrolls they do, the way it does (a list as they go, a
-terminal's or a book's when they lift), the pointer staying put. Swiped
+finger's swipe scrolls they do, the way it does (a list as they go; a
+book, or a terminal, its output's lines too, when they lift), the
+pointer staying put. Swiped
 together, two to the left go to the next workspace, to the right to the
 one before, as two on the screen do; three up show the workspaces,
 three down put them away. A swipe is 13 mm, once for each time the
@@ -582,6 +583,16 @@ ended is noted above it.
 - Each terminal is a window, with its own size: the remote (or the
   shell) is told when it changes. The title strip's `disconnect` or
   `kill` ends what runs, and the window is a launcher again; close closes it.
+- A finger swiped up or down over the terminal in focus (or a Magic
+  Trackpad's two fingers) scrolls it, a row for a row's height, when
+  it lifts. A program that asked for the mouse (vim, htop, tmux with
+  its mouse on) gets its wheel. A shell's output has no such program:
+  the lines that scrolled off come back, a finger going down, the last
+  1000 of them, and the title strip says how many lines back it is; a
+  finger going up goes on again, and any key typed shows the screen as
+  it is. What's selected and copied there is what shows. On a
+  full-screen program without the mouse (less, man) the steps are
+  arrow keys, as in xterm.
 - Ctrl+= / Ctrl+- / Ctrl+0: font size, the terminal in focus's: the
   others keep theirs. A new terminal takes the size last set. Each
   window's is kept with the layout in `hellobro.json`.

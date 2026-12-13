@@ -2,8 +2,9 @@
 # pointer's small updates): one moves the pointer, to the launcher's
 # Books, and its click opens them; a shell on workspace 2; two fingers
 # swiped right the workspace before, left the next; three up the
-# workspaces, three down those away; two up or down scroll the
-# settings' list under the pointer.
+# workspaces, three down those away; two up or down scroll what's
+# under the pointer: the shell's lines that scrolled off, the settings'
+# list.
 # app: hellobro
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +20,10 @@ mod(3); time.sleep(2)                                 # workspace 2: empty
 mod(ENTER); time.sleep(2)
 keys("2"); time.sleep(2)                              # the Kobo's shell
 keys("echo hello from 2\n"); time.sleep(2)
+keys("seq 1 120\n"); time.sleep(2.5)                  # more than the screen holds
+pad_swipe(2, 0, 1600); time.sleep(3)                  # two fingers down over it: the lines that scrolled off, back
+pad_swipe(2, 0, -600); time.sleep(3)                  # up: some of the way on
+keys("\n"); time.sleep(2)                             # a key: the screen as it is
 pad_swipe(2, 900, 30); time.sleep(3)                  # two fingers right: the one before, the books
 pad_swipe(2, -900, -30); time.sleep(3)                # left: the next, the shell
 pad_swipe(2, 200, 0); time.sleep(1.5)                 # not far: nothing

@@ -121,7 +121,8 @@ type termSession struct {
 	fontPx   int        // its font's size (face)
 	mu       sync.Mutex // held while the emulator changes (write): its touched lines are read and cleared under it
 	dirty    atomic.Bool
-	seen     atomic.Bool // its cells show: its output is read as it comes, else in batches
+	mouse    atomic.Uint32 // the ways the program asked for the mouse (mouseBit), 0: it didn't
+	seen     atomic.Bool   // its cells show: its output is read as it comes, else in batches
 	title    string
 	keyAt    time.Time // a key last went to it
 	notifyAt time.Time // its last notice
@@ -145,6 +146,9 @@ type termPane struct {
 	launch       *launchUI       // the launcher's tiles, in ink
 	menu         menuPlaced      // the launcher's tiles (launcher.go)
 	cursorY      int             // the row the cursor was drawn on
+	scroll       int             // rows back in what scrolled off (the main screen's), 0: the screen as it is
+	scrollShown  int             // as drawn
+	scrollOf     int             // how many rows there were to go back in, then: more since, it's that much further back
 	alt          bool            // the alternate screen was drawn
 	selShown     bool            // a selection was drawn
 	fullAt       time.Time       // all the cells were last compared
@@ -365,6 +369,9 @@ func (t *termSession) status(v *termView) string {
 		if t.title != "" {
 			s = t.title + " · " + s
 		}
+		if n := t.pane.scroll; n > 0 {
+			s = fmt.Sprintf("%d lines back, a key returns · %s", n, s)
+		}
 		return s
 	}
 	return "1 Alpine · 2 the Kobo's sh · 3… a host"
@@ -505,8 +512,21 @@ func (a *bro) renderTerm(t *termSession) {
 	// redraw, a switch of screens, with a selection, and every few
 	// seconds, in case something changed that vt didn't mark.
 	touched, alt := t.touchedRows(pn.rows)
-	full = full || alt != pn.alt || t.gfx.takeChanged()
+	// Scrolled back, the rows are the ones that many above: what
+	// scrolled off first, then the screen's. More scrolled off since, the
+	// view stays on its lines.
+	off := emu.ScrollbackLen()
+	if alt {
+		pn.scroll = 0 // that's the main screen's
+	} else if pn.scroll > 0 && off > pn.scrollOf {
+		pn.scroll += off - pn.scrollOf
+	}
+	pn.scroll, pn.scrollOf = min(pn.scroll, off), off
+	back := pn.scroll
+	full = full || alt != pn.alt || t.gfx.takeChanged() || back > 0 || back != pn.scrollShown
+	pn.scrollShown = back
 	cur := emu.CursorPosition()
+	cur.Y += back
 	showCursor := !emu.CursorHidden()
 	for y := 0; y < pn.rows; y++ {
 		if !full && !touched[y] && y != pn.cursorY && y != cur.Y {
@@ -517,7 +537,7 @@ func (a *bro) renderTerm(t *termSession) {
 		var k cellKey
 		var left *kgHolder
 		for x := range shown {
-			cl := emu.CellAt(x, y)
+			cl := scrolledCell(emu, back, x, y)
 			k.set(cl, showCursor && cur.X == x && cur.Y == y)
 			if k.img != 0 {
 				k.place = t.gfx.places[k.img]
@@ -579,6 +599,57 @@ func (a *bro) renderTerm(t *termSession) {
 }
 
 func bw(g uint8) bool { return g == 0 || g == 255 }
+
+// scrolledCell is the cell at x, y of a panel scrolled back rows back:
+// one that scrolled off, above the screen's that are still in sight.
+func scrolledCell(emu interface {
+	CellAt(x, y int) *uv.Cell
+	ScrollbackCellAt(x, y int) *uv.Cell
+	ScrollbackLen() int
+}, back, x, y int) *uv.Cell {
+	if y -= back; y < 0 {
+		return emu.ScrollbackCellAt(x, emu.ScrollbackLen()+y)
+	}
+	return emu.CellAt(x, y)
+}
+
+// termScroll shows t's lines n further back (less than 0: on), as far
+// as there are any; true if that's another view.
+func (a *bro) termScroll(t *termSession, n int) bool {
+	pn := &t.pane
+	to := min(max(pn.scroll+n, 0), t.emu.ScrollbackLen())
+	if t.emu.IsAltScreen() {
+		to = 0
+	}
+	if to == pn.scroll {
+		return false
+	}
+	pn.scroll = to
+	a.clearSel()
+	if a.showing(t) {
+		a.renderTerm(t)
+		a.drawTermStatus()
+	}
+	return true
+}
+
+// mouseBit is a bit for each of the modes a program asks for the mouse
+// by.
+func mouseBit(m ansi.Mode) uint32 {
+	switch m {
+	case ansi.ModeMouseX10:
+		return 1
+	case ansi.ModeMouseNormal:
+		return 2
+	case ansi.ModeMouseHighlight:
+		return 4
+	case ansi.ModeMouseButtonEvent:
+		return 8
+	case ansi.ModeMouseAnyEvent:
+		return 16
+	}
+	return 0
+}
 
 // same is k == o, with the cheap fields first: most cells haven't changed,
 // and those that have mostly differ in their content.
@@ -1001,6 +1072,8 @@ func (a *bro) termStart(t *termSession, back termBackend, gen int) {
 	t.mu.Lock()
 	t.emu = emu
 	t.gfx = kittyGfx{cell: a.face(t).cell()}
+	t.mouse.Store(0)
+	t.pane.scroll = 0
 	t.mu.Unlock()
 	t.emu.SetDefaultForegroundColor(color.Black) // what apps get when they ask, so they pick light-theme colors
 	t.emu.SetDefaultBackgroundColor(color.White)
@@ -1015,6 +1088,9 @@ func (a *bro) termStart(t *termSession, back termBackend, gen int) {
 			})
 		},
 		Bell: func() { t.notice.put(a.Do, "", func(msg string) { a.termNotify(t, msg) }) },
+		// Whether the program wants the mouse: then a swipe is its wheel.
+		EnableMode:  func(m ansi.Mode) { t.mouse.Store(t.mouse.Load() | mouseBit(m)) },
+		DisableMode: func(m ansi.Mode) { t.mouse.Store(t.mouse.Load() &^ mouseBit(m)) },
 	})
 	t.kittyRegister(t.emu)
 	t.gfxRegister(t.emu)
@@ -1226,6 +1302,9 @@ func (a *bro) termKey(code uint16, value int32) bool {
 		return true
 	}
 	a.clearSel() // a key: the selection's done with
+	if t.connected() && t.pane.scroll > 0 {
+		a.termScroll(t, -t.pane.scroll) // and the screen as it is
+	}
 	ch, printable := kobo.KeyChar(code, m.shift, m.caps)
 
 	if t.prompt != nil {
@@ -1490,7 +1569,11 @@ func (a *bro) termTap(p image.Point) {
 	t.emu.SendMouse(uv.MouseReleaseEvent(m))
 }
 
-// termSwipe turns a vertical swipe into mouse wheel steps, one per row moved.
+// termSwipe is a swipe up or down over the terminal in focus, a row a
+// step. A program that asked for the mouse gets its wheel. Otherwise the
+// lines that scrolled off come back, a finger going down, and go again,
+// going up, as a page under it would; on the alternate screen there are
+// none, and the steps are arrow keys (a pager's lines, as xterm has it).
 func (a *bro) termSwipe(from, to image.Point) bool {
 	t := a.term()
 	if t != nil && !t.connected() { // the launcher's list scrolls itself
@@ -1501,16 +1584,34 @@ func (a *bro) termSwipe(from, to image.Point) bool {
 		return false
 	}
 	dy := to.Y - from.Y
-	steps := min(20, kobo.Abs(dy)/a.face(t).ch)
+	steps := kobo.Abs(dy) / a.face(t).ch
 	if steps == 0 || kobo.Abs(dy) < 2*kobo.Abs(to.X-from.X) {
 		return false
 	}
-	button := uv.MouseWheelUp // finger moves down: content scrolls back up
-	if dy < 0 {
-		button = uv.MouseWheelDown
-	}
-	for range steps {
-		t.emu.SendMouse(uv.MouseWheelEvent(uv.Mouse{X: x, Y: y, Button: button}))
+	switch {
+	case t.mouse.Load() != 0:
+		button := uv.MouseWheelUp // finger moves down: content scrolls back up
+		if dy < 0 {
+			button = uv.MouseWheelDown
+		}
+		for range min(20, steps) {
+			t.emu.SendMouse(uv.MouseWheelEvent(uv.Mouse{X: x, Y: y, Button: button}))
+		}
+	case t.emu.IsAltScreen():
+		k := uv.KeyPressEvent{Code: uv.KeyUp}
+		if dy < 0 {
+			k.Code = uv.KeyDown
+		}
+		for range min(20, steps) {
+			t.emu.SendKey(k)
+		}
+	default:
+		if dy < 0 {
+			steps = -steps
+		}
+		if a.termScroll(t, steps) {
+			log.Printf("terminal: %d lines back", t.pane.scroll)
+		}
 	}
 	return true
 }

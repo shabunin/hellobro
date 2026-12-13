@@ -280,7 +280,7 @@ func cellText(t *termSession, cols int, from, to image.Point) string {
 		}
 		var row strings.Builder
 		for x := x0; x <= x1; x++ {
-			c := t.emu.CellAt(x, y)
+			c := scrolledCell(t.emu, t.pane.scroll, x, y)
 			switch {
 			case c == nil || c.Content == "" || isKgHolder(c):
 				row.WriteByte(' ')
