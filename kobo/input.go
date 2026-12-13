@@ -57,6 +57,8 @@ var inputDir = EnvOr("HELLOBRO_INPUT_DIR", "/dev/input") // overridable for test
 
 type inputDev struct {
 	name, handler             string
+	id                        string // "0005:004c:0324": the bus, who made it, which of theirs
+	sysfs                     string // where it is under /sys
 	keyBits, absBits, relBits []string
 }
 
@@ -123,6 +125,21 @@ func inputDevices() []inputDev {
 		switch {
 		case line == "":
 			flush()
+		case strings.HasPrefix(line, "I: "):
+			var bus, vendor, product string
+			for _, f := range strings.Fields(line[3:]) {
+				switch k, v, _ := strings.Cut(f, "="); k {
+				case "Bus":
+					bus = v
+				case "Vendor":
+					vendor = v
+				case "Product":
+					product = v
+				}
+			}
+			d.id = strings.ToLower(bus + ":" + vendor + ":" + product)
+		case strings.HasPrefix(line, "S: Sysfs="):
+			d.sysfs = strings.TrimPrefix(line, "S: Sysfs=")
 		case strings.HasPrefix(line, "N: Name="):
 			d.name = strings.Trim(strings.TrimPrefix(line, "N: Name="), `"`)
 		case strings.HasPrefix(line, "H: Handlers="):
@@ -499,6 +516,10 @@ func watchKeyboards(out chan<- KeyMsg, mice chan<- mouseEv) {
 				}
 				if mouse {
 					mice <- mouseEv{connected: name}
+					if t := d.magicPad(mice); t != nil { // its fingers too, while it's here
+						t.come()
+						defer t.gone()
+					}
 				}
 				if !kbd && !mouse {
 					log.Printf("media buttons: %s", name)

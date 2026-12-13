@@ -97,6 +97,34 @@ def mouse_click():
 def mouse_gone():
     mouse.pop().close(); time.sleep(3)
 
+# The trackpad's fingers (an Apple Magic Trackpad's), as the kernel's HID
+# debug file has them: places in its units, 48 a mm, y downwards. The
+# pointer goes 0.66 px a unit (compact, as it comes), less 8 units' slack.
+pad = []
+def pad_dev():
+    """The file of its reports: the mouse first, as its fingers are asked for once it's here."""
+    mouse_dev()
+    if not pad:
+        pad.append(open(os.path.join(os.path.dirname(d), 'hid', '0005:004C:0265.0001', 'events'), 'wb', buffering=0)); time.sleep(0.5)
+    return pad[0]
+def pad_report(fingers, click=False):
+    """One report: the fingers down, each (id, x, y)."""
+    b = bytes([0x31, 1 if click else 0, 0, 0])
+    for i, x, y in fingers:
+        x, y = x & 0x1fff, -y & 0x1fff
+        b += bytes([x & 0xff, x >> 8 | (y & 7) << 5, y >> 3 & 0xff, y >> 11 | 0x80, 0x20, 0x20, 8, 0, i | 0x80])
+    pad_dev().write(('\nreport (size %d) (numbered) = ' % len(b) + ''.join(' %02x' % c for c in b) + '\n').encode())
+    time.sleep(0.011)
+def pad_swipe(n, dx, dy, steps=30):
+    """n fingers down, gone dx, dy together, and up: one's the pointer moved."""
+    at = [(i + 1, -600 * (n - 1) // 2 + 600 * i, 0) for i in range(n)]
+    for s in range(steps + 1):
+        pad_report([(i, x + dx * s // steps, y + dy * s // steps) for i, x, y in at])
+    pad_report([]); time.sleep(0.5)
+def pad_click():
+    pad_report([(1, 0, 0)]); pad_report([(1, 0, 0)], click=True); time.sleep(0.05)
+    pad_report([(1, 0, 0)]); pad_report([]); time.sleep(0.9)
+
 def keys(text):
     shifted = '!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:"~|ZXCVBNM<>?'
     rows = [(2, "1234567890-=", "!@#$%^&*()_+"), (16, "qwertyuiop[]", "QWERTYUIOP{}"),

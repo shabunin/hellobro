@@ -130,6 +130,7 @@ func main() {
 	a.applyMod()
 	a.SetTouchMarks(a.setting("touch-marks") == "on")
 	a.applyPointerSpeed()
+	a.SetTrackpadSwipes(a.setting("trackpad-swipes") == "on")
 	a.SetAutoRotate(a.setting("auto-rotate") == "on")
 	a.wmInit()
 	a.ipcStart()
@@ -563,6 +564,30 @@ func (a *bro) pairUp(g *kobo.Gesture) bool {
 	first.Owner, g.Owner = ownPair, ownPair
 	a.pair = [2]*kobo.Gesture{first, g}
 	return true
+}
+
+// Swipe is a Magic Trackpad's fingers swiped together: two to the left
+// the next workspace, to the right the one before, as two on the screen
+// are; three up the workspaces, three down those away again.
+func (a *bro) Swipe(fingers int, dir image.Point) {
+	switch {
+	case a.Locked() || a.Calibrating():
+	case fingers == 2 && dir.X != 0 && !a.overlay():
+		to := "next"
+		if dir.X > 0 {
+			to = "prev"
+		}
+		log.Printf("trackpad: two fingers: workspace %s", to)
+		a.wmRun("workspace " + to)
+	case fingers == 3 && dir.Y < 0 && !a.overlay():
+		log.Print("trackpad: three fingers up: the workspaces")
+		a.openWorkspaces()
+	case fingers == 3 && dir.Y > 0 && a.picker != nil:
+		log.Print("trackpad: three fingers down: back")
+		a.closePicker()
+	default:
+		log.Printf("trackpad: %d fingers to %v: nothing", fingers, dir)
+	}
 }
 
 // pairSwipe is the next workspace (both fingers to the left) or the one

@@ -25,6 +25,7 @@ B: KEY=1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe
 
 I: Bus=0005 Vendor=004c Product=0265 Version=0001
 N: Name="Bluetooth Trackpad"
+S: Sysfs=/devices/virtual/misc/uhid/0005:004C:0265.0001/input/input9
 H: Handlers=mouse0 event5
 B: EV=17
 B: KEY=70000 0 0 0 0 0 0 0 0

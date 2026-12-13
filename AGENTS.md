@@ -87,7 +87,9 @@ harness/relay.sh OUT                  # the relay, sshd playing the VPS
   hellobro-msg), `layout` then `restore` are the window manager's.
   `mouse` is a Bluetooth trackpad's (`mouse_move()`, `mouse_click()`:
   there's no mouse till a feed uses one), `FAKE_SNAP_AREA=1000` for its
-  pointer's small updates, as `touchmarks`.
+  pointer's small updates, as `touchmarks`. `trackpad` is a Magic
+  Trackpad's fingers (`pad_swipe()`, `pad_click()`), written as the
+  kernel's HID debug file has them.
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).
@@ -143,6 +145,11 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
   headphones' buttons go to it and are lost (the Kobo's dbus-daemon,
   1.6.30, can't be eavesdropped on). With Nickel closed BlueZ sends them
   as keys (AVRCP's uinput device), and they reach the player.
+- The kernel (4.9) drops a HID report its descriptor doesn't declare
+  before hidraw or the input device see it, but writes every report to
+  `/sys/kernel/debug/hid/DEVICE/events` first, as text, in a 512-byte
+  ring per reader. A Magic Trackpad's multitouch report (0x31, asked for
+  by the feature report F1 02 01 over hidraw) comes only there.
 - e-ink: never overlap an update with one still in flight. Small changes
   use DU, then a GL16 cleanup; a GC16 flash now and then. DU blits are
   rounded to black and white (`blackWhite`): sent grays, DU leaves them
@@ -233,6 +240,8 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
 - A mouse is a finger (`kobo/pointer.go`): its button comes to the
   Program as a touch where the pointer is, so nothing in a window knows
   of it. The pointer is stamped at blit time, as the focus ring is.
+  A Magic Trackpad's fingers (`kobo/trackpad.go`) become that mouse's
+  reports, and swipes of two or three the Program's (`Swiper`).
 - Tests sit next to the code (`*_test.go`). Parsers and logic get table
   tests.
 - User-facing text is short and lower-key, like the rest of the UI.

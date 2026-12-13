@@ -49,6 +49,7 @@ mkdir "$OUT/battery"; for f in capacity=71 status=Discharging health=Good type=B
 	echo "${f#*=}" > "$OUT/battery/${f%%=*}"
 done
 touch "$OUT/ntx_io"; printf ' gpio-356 (                    |Power               ) in  hi    \n' > "$OUT/gpio"; mkfifo "$OUT/input/event2" "$OUT/input/event4" "$OUT/input/event5"
+mkdir -p "$OUT/hid/0005:004C:0265.0001"; mkfifo "$OUT/hid/0005:004C:0265.0001/events" # the trackpad's fingers: the kernel's HID debug file
 MPRIS_ENV=""
 if [ "${MPRIS:-}" = 1 ]; then
 	(cd "$H/.." && go build -o "$OUT/mpris" ./harness/mpris)
@@ -60,7 +61,7 @@ fi
 TABS=$TABS python3 -I "$H/feeds/$FEED.py" "$OUT/input" "$ROTA" &
 FEEDPID=$!
 FAKE_SNAP_AREA=${FAKE_SNAP_AREA:-40000} FAKE_SCREEN_DIR=$OUT/screen FAKE_GYRO=$ROTA HELLOBRO_FBINK=$H/fakefbink.py \
-	HELLOBRO_INPUT_DIR=$OUT/input HELLOBRO_DEVICES=$H/devices INTERFACE=$IFACE HELLOBRO_MUSIC_DIR=${MUSIC:-$H/music} HELLOBRO_FAKE_PCM=$OUT/pcm.raw HELLOBRO_FAKE_RADIO=${FAKE_RADIO-1} HELLOBRO_FAKE_SLEEP=1 HELLOBRO_TOUCH=${HELLOBRO_TOUCH-small} \
+	HELLOBRO_INPUT_DIR=$OUT/input HELLOBRO_HID_DEBUG=$OUT/hid HELLOBRO_DEVICES=$H/devices INTERFACE=$IFACE HELLOBRO_MUSIC_DIR=${MUSIC:-$H/music} HELLOBRO_FAKE_PCM=$OUT/pcm.raw HELLOBRO_FAKE_RADIO=${FAKE_RADIO-1} HELLOBRO_FAKE_SLEEP=1 HELLOBRO_TOUCH=${HELLOBRO_TOUCH-small} \
 	HELLOBRO_NTX_IO=$OUT/ntx_io HELLOBRO_GPIO=$OUT/gpio HELLOBRO_BATTERY=$OUT/battery HELLOBRO_NICKEL_CONF=$H/nickel.conf HELLOBRO_HOSTS=$OUT/hosts \
 	HELLOBRO_IPC_DIR=$OUT/ipc HELLOBRO_SHARE_ADDR=127.0.0.1:${SHARE_PORT:-2022} HELLOBRO_SHARE_ROOT=$OUT/onboard HELLOBRO_NO_MDNS=1 HELLOBRO_FAKE_PAIR_CODE=246810 \
 	env $MPRIS_ENV timeout "${TIMEOUT:-170}" qemu-arm "$OUT/app/$NAME" > "$OUT/stdout.txt" 2>&1 || { echo "app exit: $?"; kill $FEEDPID 2>/dev/null; }

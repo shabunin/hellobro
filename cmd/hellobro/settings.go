@@ -100,6 +100,10 @@ var settingList = []setting{
 		help:   "how far the pointer goes for a mouse's or a trackpad's move; its button is a finger there",
 		values: []string{"1", "0.5", "2", "3"},
 		shown:  []string{"as it comes", "slower: half as far", "faster: twice as far", "fastest: three times as far"}},
+	{key: "trackpad-swipes", label: "A Magic Trackpad's fingers",
+		help:   "two fingers swiped left go to the next workspace, right to the one before; three up show them all, three down put them away",
+		values: []string{"on", "off"},
+		shown:  []string{"swipes of two and three fingers", "off: a plain mouse, as it comes"}},
 	{key: "edge-swipe", label: "Workspaces by touch",
 		help:   "how a finger goes to the next workspace; three fingers down from the top show them all",
 		values: []string{"two", "edge"},
@@ -415,6 +419,8 @@ func (a *bro) pickSetting(i, v int) {
 			a.SetTouchMarks(a.setting(st.key) == "on")
 		case "pointer-speed":
 			a.applyPointerSpeed()
+		case "trackpad-swipes":
+			a.SetTrackpadSwipes(a.setting(st.key) == "on")
 		case "auto-rotate":
 			a.SetAutoRotate(a.setting(st.key) == "on")
 		case "vkbd":

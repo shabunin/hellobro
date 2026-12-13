@@ -218,9 +218,20 @@ nothing. The panel takes a quarter of a second to draw the arrow: it
 follows the hand in steps, not smoothly. Still for 20 s, it goes, till
 the mouse moves again; locked, the mouse does nothing, as touch doesn't.
 Settings, **A mouse's pointer**: how far it goes for a move, half as
-far to three times. An Apple Magic Trackpad 2 is a plain mouse here
-(the Kobo's kernel is older than its driver): it moves and clicks, its
-gestures don't come.
+far to three times.
+
+An Apple Magic Trackpad (the one charged by a cable, over Bluetooth)
+gives its fingers too: one moves the pointer, its click is the button
+(held by a thumb, another finger drags), and swiped together, two to
+the left go to the next workspace, to the right to the one before, as
+two on the screen do; three up show the workspaces, three down put
+them away. A swipe is 13 mm, once for each time the fingers come down.
+The Kobo's kernel is older than the trackpad's driver, so hellobro asks
+it for its fingers itself and reads them from the kernel's HID debug
+file; Settings, **A Magic Trackpad's fingers**, off, leaves it the plain
+mouse it is when paired (it moves and clicks, no more), should that
+misbehave. A tap isn't a click, and there's no scrolling by two
+fingers.
 
 ### The on-screen keyboard
 

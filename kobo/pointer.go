@@ -52,11 +52,14 @@ var ptrShape = []string{
 }
 
 // mouseEv is one report of a mouse: how far it moved, the buttons that
-// changed; or a mouse come or gone.
+// changed; or a mouse come or gone; or a trackpad's fingers swiped
+// together (trackpad.go).
 type mouseEv struct {
 	dx, dy          int32
 	buttons         []mouseButton
 	connected, gone string
+	fingers         int         // a swipe: how many,
+	dir             image.Point // and which way: one of -1, 1 across or down
 	at              time.Time
 }
 
@@ -127,6 +130,12 @@ func (a *App) onMouse(m mouseEv) {
 		if p.down {
 			p.down = false
 			delete(a.gestures, mouseSlot)
+		}
+		return
+	}
+	if m.fingers > 0 {
+		if s, ok := a.prog.(Swiper); ok {
+			s.Swipe(m.fingers, m.dir)
 		}
 		return
 	}
