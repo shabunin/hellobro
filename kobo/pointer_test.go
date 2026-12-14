@@ -378,3 +378,24 @@ func TestPointerRoll(t *testing.T) {
 		t.Errorf("across: at %v, want %v", p.at, want)
 	}
 }
+
+// The panel's time for a small update is a mean of what's measured,
+// within its usual range: one stray measure doesn't move it far.
+func TestPanelTook(t *testing.T) {
+	old := panelSettle.Load()
+	defer panelSettle.Store(old)
+	panelSettle.Store(0)
+	if got := settleTime(); got != settleDefault+settleMargin {
+		t.Errorf("nothing measured: %v", got)
+	}
+	panelTook(768 * time.Millisecond) // behind a full redraw
+	if got := time.Duration(panelSettle.Load()); got < settleDefault || got > settleDefault+15*time.Millisecond {
+		t.Errorf("after a stray 768 ms: %v", got)
+	}
+	for range 20 {
+		panelTook(290 * time.Millisecond)
+	}
+	if got := time.Duration(panelSettle.Load()); got < 290*time.Millisecond || got > 295*time.Millisecond {
+		t.Errorf("after twenty of 290 ms: %v", got)
+	}
+}

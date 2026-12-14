@@ -123,9 +123,10 @@ const (
 // panelTook notes a measure of it, into a running mean. The measures
 // stray (an update behind a big one takes twice as long, 600 ms and
 // more), so each counts a quarter and only as far as the panel's usual
-// range: thought done too early, an update over it waits the rest out
-// (blit does that); thought done too late, the pointer, moved a little,
-// is that much later each step.
+// range (a third of a second, a little less or more): thought done too
+// early, an update over it waits the rest out (blit does that); thought
+// done too late, the pointer, moved a little, is that much later each
+// step. The first one after a start is behind the whole screen drawn.
 func panelTook(d time.Duration) {
 	settleSeen.n.Add(1)
 	if lo := settleSeen.lo.Load(); lo == 0 || int64(d) < lo {
@@ -134,11 +135,12 @@ func panelTook(d time.Duration) {
 	if int64(d) > settleSeen.hi.Load() {
 		settleSeen.hi.Store(int64(d))
 	}
-	d = min(max(d, 200*time.Millisecond), 450*time.Millisecond)
-	if old := time.Duration(panelSettle.Load()); old != 0 {
-		d = (3*old + d) / 4
+	d = min(max(d, 250*time.Millisecond), 380*time.Millisecond)
+	old := time.Duration(panelSettle.Load())
+	if old == 0 {
+		old = settleDefault
 	}
-	panelSettle.Store(int64(d))
+	panelSettle.Store(int64((3*old + d) / 4))
 }
 
 // settleSeen is the measures since the log last said them: how many,
