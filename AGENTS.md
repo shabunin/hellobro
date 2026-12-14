@@ -89,7 +89,8 @@ harness/relay.sh OUT                  # the relay, sshd playing the VPS
   there's no mouse till a feed uses one), `FAKE_SNAP_AREA=1000` for its
   pointer's small updates, as `touchmarks`. `trackpad` is a Magic
   Trackpad's fingers (`pad_swipe()`, `pad_click()`), written as the
-  kernel's HID debug file has them.
+  kernel's HID debug file has them. `typed` is letters typed along a
+  line, the cursor after them (`FAKE_SNAP_AREA=300`).
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).
@@ -150,7 +151,13 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
   `/sys/kernel/debug/hid/DEVICE/events` first, as text, in a 512-byte
   ring per reader. A Magic Trackpad's multitouch report (0x31, asked for
   by the feature report F1 02 01 over hidraw) comes only there.
-- e-ink: never overlap an update with one still in flight. Small changes
+- e-ink: never overlap an update with one still in flight (`blit` waits
+  for it: a third of a second for a small one). Updates apart don't
+  wait, four small ones at a time. So what's to show at once is sent
+  beside what's being drawn, not over it: the pointer's new arrow before
+  the old one's taken off (`ptrSync`), a typed letter without the cursor
+  after it (`typedAlong`). The harness can't show the panel's time: the
+  log's `fbink: … waits` lines on the Kobo do. Small changes
   use DU, then a GL16 cleanup; a GC16 flash now and then. DU blits are
   rounded to black and white (`blackWhite`): sent grays, DU leaves them
   faint and the panel counts them drawn, so a cleanup with the same
