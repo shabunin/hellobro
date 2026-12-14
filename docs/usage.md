@@ -215,11 +215,13 @@ tap, the button held a finger held, held and moved a swipe or a stroke
 (a list scrolled, text selected, a window's edge dragged). So what a
 finger does, it does; there's no wheel, and the other buttons do
 nothing. The panel takes a third of a second to draw the arrow, so it
-can't glide: the new arrow is drawn at once where the hand is, and the
-one before goes when the panel's done with it. On its way the pointer
-is two or three arrows, a new one six times a second, the last of them
-the hand's; moved less than
-its own size, it waits for the panel, a third of a second a step. Still for 20 s, it goes, till
+can't glide: a new arrow is drawn at once where the hand is, twelve
+times a second, and the ones before are left where they are, since
+taking them off would take the panel's time from the new ones. On its
+way the pointer is a trail of arrows, the last of them the hand's;
+once it pauses a fifth of a second they go, a few at a time, as do
+those a second old if it doesn't pause. Moved less than its own size,
+it waits for the panel, a third of a second a step. Still for 20 s, it goes, till
 the mouse moves again; locked, the mouse does nothing, as touch doesn't.
 Settings, **A mouse's pointer**: how far it goes for a move, half as
 far to three times.

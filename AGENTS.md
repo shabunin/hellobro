@@ -154,8 +154,8 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
 - e-ink: never overlap an update with one still in flight (`blit` waits
   for it: a third of a second for a small one). Updates apart don't
   wait, four small ones at a time. So what's to show at once is sent
-  beside what's being drawn, not over it: the pointer's new arrow before
-  the old one's taken off (`ptrSync`), a typed letter without the cursor
+  beside what's being drawn, not over it: the pointer's new arrow, the
+  old ones taken off only once it pauses (`ptrSync`), a typed letter without the cursor
   after it (`typedAlong`). The harness can't show the panel's time: the
   log's `fbink: … waits` lines on the Kobo do. Small changes
   use DU, then a GL16 cleanup; a GC16 flash now and then. DU blits are

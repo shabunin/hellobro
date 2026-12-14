@@ -1205,9 +1205,7 @@ func (a *App) flush() {
 			stampRing(img, a.ring)
 		}
 		stampMarks(img, a.marks)
-		if a.ptr.onPanel {
-			stampPointer(img, a.ptr.panelAt)
-		}
+		a.ptrStamp(img)
 	}
 	a.ptrFlushed(d.r)
 	flash := a.flash && d.r == a.C.Bounds()

@@ -47,14 +47,6 @@ const maxInflight = 2
 // a few may be in the panel at once.
 const penInflight = 4
 
-// smallInflight is the same for a small update out of pen mode (the
-// pointer's arrow, a typed letter): each is in the panel a third of a
-// second, and the next, somewhere else, needn't wait for it.
-const (
-	smallInflight = 4
-	smallArea     = 10000 // pixels: two arrows side by side
-)
-
 func openFbinkLib() (fbBackend, error) {
 	l := &fbinkLib{}
 	l.cfg.is_quiet = true

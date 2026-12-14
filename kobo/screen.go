@@ -109,6 +109,15 @@ func (s *screen) setRotation(rota int) error {
 	return nil
 }
 
+// smallInflight is how many small updates the panel is given at a time
+// (fbink_lib.go has two for the others, four for the pen's): the
+// pointer's arrow, a typed letter. Each is in the panel a third of a
+// second, and the next, somewhere else, needn't wait for it.
+const (
+	smallInflight = 4
+	smallArea     = 10000 // pixels: two arrows side by side
+)
+
 // panelSettle is how long the panel takes over a small update by the
 // fast waveform, as last measured (0: not yet): a third of a second,
 // more when it's cold. What's drawn can't be drawn over till then, so

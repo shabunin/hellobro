@@ -94,7 +94,8 @@ type pointer struct {
 	markAt  time.Time         // marked for it then,
 	sending bool              // in the update on its way,
 	sentAt  time.Time         // sent then (zero: not yet);
-	stale   []ptrArrow        // and the arrows it has from before, to take off once they're drawn
+	stale   []ptrArrow        // and the arrows it has from before, oldest first, to take off when it pauses
+	flying  []time.Time       // when its updates still on the panel went: the panel has a few at a time
 	moved   time.Time         // when it last moved, or its button did
 	down    bool              // the button's held: a finger there
 	rolling bool              // a trackpad's scrolling,
@@ -106,11 +107,17 @@ type pointer struct {
 	trail   []image.Rectangle // where it's been over grays, to clean up
 }
 
-// ptrStep is how often the pointer, on its way, gets an arrow: two in
-// the time the panel takes over one. Each is drawn and taken off, and
-// the panel has four small updates at a time: more often, and each
-// waited for the oldest of them, a fifth of a second behind the hand.
-func ptrStep() time.Duration { return settleTime() / 2 }
+// ptrStep is how often the pointer, on its way, gets an arrow: as many
+// in the time the panel takes over one as it has at a time. More often,
+// and each waited for the oldest of them, a fifth of a second behind the
+// hand.
+func ptrStep() time.Duration { return settleTime() / smallInflight }
+
+const (
+	ptrPause = 200 * time.Millisecond // still this long, the arrows it left on its way are taken off;
+	ptrOld   = time.Second            // on its way still, those this old,
+	ptrMany  = 40                     // or more of them than this
+)
 
 // ptrArrow is an arrow the panel has, sent then, or about to be.
 type ptrArrow struct {
@@ -262,42 +269,52 @@ func (a *App) ptrRoll(m mouseEv) {
 }
 
 // ptrSync marks the pointer where it's to be, and the arrows the panel
-// has from before, if it's done drawing them. flush calls it: the places
+// has from before, when it's time they went. flush calls it: the places
 // it passed between two updates were never on the panel, and want
 // nothing.
 //
 // The panel is a third of a second drawing an arrow, and what's drawn
-// over it meanwhile waits till it's done (the two would mix up). Taken
-// off first, as it once was, the old arrow kept the new one waiting
-// behind it: the pointer came a third of a second after the hand, two
-// thirds where the two overlapped. So the new one goes at once, where
-// the panel isn't busy, and the old one stays till it can go: on its
-// way, the pointer is two or three arrows, the last of them where the
-// hand is.
+// over it meanwhile waits till it's done (the two would mix up); it has
+// four small updates at a time. Taken off first, as it once was, the old
+// arrow kept the new one waiting behind it, a third of a second after
+// the hand and more. Taken off as soon as it was drawn, it took half of
+// the panel's places. So on its way the pointer leaves its arrows where
+// they are, and all four places are the new ones': the old go once it
+// pauses (ptrPause), or a second old (ptrOld) if it doesn't, a few at a
+// time, a place always left for the arrow.
 func (a *App) ptrSync() {
 	p := &a.ptr
 	if b := a.C.Bounds(); p.placed && !p.at.In(b) { // the screen turned
 		p.at = image.Pt(min(max(p.at.X, b.Min.X), b.Max.X-1), min(max(p.at.Y, b.Min.Y), b.Max.Y-1))
 	}
 	if a.locked { // the lock's page is over them all
-		p.onPanel, p.stale = false, nil
+		p.onPanel, p.stale, p.flying = false, nil, nil
 		return
 	}
 	now := time.Now()
 	settle := settleTime()
-	drawn := func(sent time.Time) bool { return now.Sub(sent) >= settle }
+	drawn := func(sent time.Time) bool { return !sent.IsZero() && now.Sub(sent) >= settle }
+	p.flying = slices.DeleteFunc(p.flying, func(t time.Time) bool { return now.Sub(t) >= settle })
+	// busy says whether r is over an arrow the panel's still drawing.
+	busy := func(r image.Rectangle) bool {
+		if p.onPanel && (p.sending || !p.sentAt.IsZero()) && !drawn(p.sentAt) && r.Overlaps(ptrBox(p.panelAt)) {
+			return true
+		}
+		return slices.ContainsFunc(p.stale, func(s ptrArrow) bool { return !drawn(s.sent) && r.Overlaps(ptrBox(s.at)) })
+	}
 	want := p.shown && !a.ink // ink is its own pointer, and the pen mode's updates aren't to be gone over
+	old := func(s ptrArrow) bool { return !s.sent.IsZero() && now.Sub(s.sent) >= ptrOld }
+	aged := len(p.stale) > ptrMany || len(p.stale) > 0 && old(p.stale[0])
 	move := want && (!p.onPanel || p.at != p.panelAt)
 	if move {
-		// Not over an arrow still being drawn: once it's done, the two
-		// go as one update. Nor too soon after the last (ptrStep).
-		box := ptrBox(p.at)
-		busy := now.Sub(p.markAt) < settle/2 ||
-			p.onPanel && !p.sentAt.IsZero() && !drawn(p.sentAt) && box.Overlaps(ptrBox(p.panelAt))
-		for _, s := range p.stale {
-			busy = busy || !drawn(s.sent) && box.Overlaps(ptrBox(s.at))
+		// Not over an arrow still being drawn: once it's done. Nor too
+		// soon after the last, nor with the panel's places taken: it
+		// would wait there, behind the hand.
+		step := ptrStep()
+		if aged {
+			step = settle / (smallInflight - 1) // a place for the old ones to go by
 		}
-		move = !busy
+		move = now.Sub(p.markAt) >= step && len(p.flying) < smallInflight && !busy(ptrBox(p.at))
 	}
 	if p.onPanel && (move || !want) {
 		if p.sending || !p.sentAt.IsZero() { // marked only, it never got there
@@ -309,16 +326,25 @@ func (a *App) ptrSync() {
 	if move {
 		marks = append(marks, ptrBox(p.at))
 		p.onPanel, p.panelAt, p.markAt, p.sentAt = true, p.at, now, time.Time{}
+		p.flying = append(p.flying, now)
 	}
-	rest := p.stale[:0]
-	for _, s := range p.stale {
-		if !s.sent.IsZero() && drawn(s.sent) {
-			marks = append(marks, ptrBox(s.at))
-		} else {
-			rest = append(rest, s)
+	paused := !want || p.at == p.panelAt && now.Sub(p.markAt) >= ptrPause
+	if paused || aged {
+		places := smallInflight - 1 // one left for the arrow, should it move
+		if !paused {
+			places = smallInflight
 		}
+		var rest []ptrArrow
+		for _, s := range p.stale {
+			if (paused || aged && (old(s) || len(p.stale) > ptrMany)) && drawn(s.sent) && len(p.flying) < places && !busy(ptrBox(s.at)) {
+				marks = append(marks, ptrBox(s.at))
+				p.flying = append(p.flying, now)
+			} else {
+				rest = append(rest, s)
+			}
+		}
+		p.stale = rest
 	}
-	p.stale = rest
 	// Two that overlap are one update: apart, the second would wait for
 	// the first.
 	for i := 0; i < len(marks); i++ {
@@ -335,16 +361,25 @@ func (a *App) ptrSync() {
 	}
 }
 
+// ptrStamp draws the arrows the panel has, or is to have, into an update:
+// the ones left behind, then the pointer's over them.
+func (a *App) ptrStamp(img *image.Gray) {
+	p := &a.ptr
+	for _, s := range p.stale {
+		stampPointer(img, s.at)
+	}
+	if p.onPanel {
+		stampPointer(img, p.panelAt)
+	}
+}
+
 // ptrFlushed is flush sending r, the pointer stamped in it: the arrow's
-// on its way if it's in there, and the old ones in there are off the
-// panel with it.
+// on its way if it's in there.
 func (a *App) ptrFlushed(r image.Rectangle) {
 	p := &a.ptr
-	in := func(at image.Point) bool { return ptrBox(at).Intersect(a.C.Bounds()).In(r) }
-	if p.onPanel && p.sentAt.IsZero() && in(p.panelAt) {
+	if p.onPanel && p.sentAt.IsZero() && ptrBox(p.panelAt).Intersect(a.C.Bounds()).In(r) {
 		p.sending = true
 	}
-	p.stale = slices.DeleteFunc(p.stale, func(s ptrArrow) bool { return !s.sending && in(s.at) })
 }
 
 // ptrSent is that update given to the panel: it draws the arrow from
