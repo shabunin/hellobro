@@ -205,7 +205,7 @@ func TestPointerOnPanel(t *testing.T) {
 	}
 	// A moment on, the new arrow, away from the one being drawn: at
 	// once, that one left alone.
-	later(ptrStep)
+	later(ptrStep())
 	second := a.ptr.at
 	js = next()
 	if len(js) != 1 || !black(js, second.Add(in)) || covers(js, first.Add(in)) || len(a.ptr.stale) != 1 {
@@ -232,7 +232,7 @@ func TestPointerOnPanel(t *testing.T) {
 	// with it.
 	third := a.ptr.at
 	a.onMouse(mouseEv{dx: -20, at: time.Now()})
-	later(ptrStep)
+	later(ptrStep())
 	if js = next(); len(js) != 0 || a.ptr.panelAt != third {
 		t.Errorf("%d updates over an arrow still being drawn", len(js))
 	}
@@ -257,7 +257,7 @@ func TestPointerStale(t *testing.T) {
 	a := mouseApp(&mouseProg{})
 	a.onMouse(mouseEv{dx: 1, at: time.Now()})
 	a.ptrSync() // marked: the blit's busy
-	a.ptr.markAt = a.ptr.markAt.Add(-ptrStep)
+	a.ptr.markAt = a.ptr.markAt.Add(-ptrStep())
 	a.onMouse(mouseEv{dx: 100, at: time.Now()})
 	a.ptrSync()
 	if len(a.ptr.stale) != 0 {
@@ -272,7 +272,7 @@ func TestPointerStale(t *testing.T) {
 	if a.ptr.sentAt.IsZero() {
 		t.Fatal("the arrow's sent, and it isn't said")
 	}
-	a.ptr.markAt = a.ptr.markAt.Add(-ptrStep)
+	a.ptr.markAt = a.ptr.markAt.Add(-ptrStep())
 	a.onMouse(mouseEv{dx: -100, dy: 100, at: time.Now()})
 	a.ptrSync()
 	if len(a.ptr.stale) != 1 {

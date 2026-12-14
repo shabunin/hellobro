@@ -23,7 +23,6 @@ const (
 	ptrScale = 3                      // the arrow's dots, in pixels
 	ptrRest  = 400 * time.Millisecond // still this long: where it's been is cleaned up
 	ptrHide  = 20 * time.Second       // and this long: it goes, till it's moved again
-	ptrStep  = 80 * time.Millisecond  // on its way, an arrow this often: the panel has four at a time
 
 	mouseSlot = int32(1) << 20 // the button's contact, among the fingers' slots
 	rollSlot  = mouseSlot + 1  // a trackpad's two fingers scrolling: a finger dragged
@@ -106,6 +105,12 @@ type pointer struct {
 	speed   float64           // pixels a count; 0: ptrSpeed
 	trail   []image.Rectangle // where it's been over grays, to clean up
 }
+
+// ptrStep is how often the pointer, on its way, gets an arrow: two in
+// the time the panel takes over one. Each is drawn and taken off, and
+// the panel has four small updates at a time: more often, and each
+// waited for the oldest of them, a fifth of a second behind the hand.
+func ptrStep() time.Duration { return settleTime() / 2 }
 
 // ptrArrow is an arrow the panel has, sent then, or about to be.
 type ptrArrow struct {
@@ -285,10 +290,9 @@ func (a *App) ptrSync() {
 	move := want && (!p.onPanel || p.at != p.panelAt)
 	if move {
 		// Not over an arrow still being drawn: once it's done, the two
-		// go as one update. Nor too soon after the last: the panel takes
-		// a few at a time, and they'd all be behind the hand.
+		// go as one update. Nor too soon after the last (ptrStep).
 		box := ptrBox(p.at)
-		busy := now.Sub(p.markAt) < ptrStep ||
+		busy := now.Sub(p.markAt) < settle/2 ||
 			p.onPanel && !p.sentAt.IsZero() && !drawn(p.sentAt) && box.Overlaps(ptrBox(p.panelAt))
 		for _, s := range p.stale {
 			busy = busy || !drawn(s.sent) && box.Overlaps(ptrBox(s.at))
