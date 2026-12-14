@@ -15,6 +15,7 @@ import (
 	"image"
 	"log"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -22,6 +23,7 @@ const (
 	ptrScale = 3                      // the arrow's dots, in pixels
 	ptrRest  = 400 * time.Millisecond // still this long: where it's been is cleaned up
 	ptrHide  = 20 * time.Second       // and this long: it goes, till it's moved again
+	ptrStep  = 80 * time.Millisecond  // on its way, an arrow this often: the panel has four at a time
 
 	mouseSlot = int32(1) << 20 // the button's contact, among the fingers' slots
 	rollSlot  = mouseSlot + 1  // a trackpad's two fingers scrolling: a finger dragged
@@ -88,8 +90,12 @@ type pointer struct {
 	fx, fy  float64           // what of a move was less than a pixel
 	placed  bool              // at is somewhere: it starts mid-screen
 	shown   bool              // it's to show
-	onPanel bool              // the panel has it (or will, with what's marked), at panelAt
+	onPanel bool              // the panel has it (or will, with what's marked), at panelAt,
 	panelAt image.Point       //
+	markAt  time.Time         // marked for it then,
+	sending bool              // in the update on its way,
+	sentAt  time.Time         // sent then (zero: not yet);
+	stale   []ptrArrow        // and the arrows it has from before, to take off once they're drawn
 	moved   time.Time         // when it last moved, or its button did
 	down    bool              // the button's held: a finger there
 	rolling bool              // a trackpad's scrolling,
@@ -99,6 +105,13 @@ type pointer struct {
 	rollAt  image.Point       // here
 	speed   float64           // pixels a count; 0: ptrSpeed
 	trail   []image.Rectangle // where it's been over grays, to clean up
+}
+
+// ptrArrow is an arrow the panel has, sent then, or about to be.
+type ptrArrow struct {
+	at      image.Point
+	sent    time.Time
+	sending bool
 }
 
 const ptrSpeed = 2.0
@@ -243,25 +256,106 @@ func (a *App) ptrRoll(m mouseEv) {
 	}
 }
 
-// ptrSync marks the pointer where the panel has it and where it's to be,
-// if they differ. flush calls it: the places it passed between two
-// updates were never on the panel, and want nothing.
+// ptrSync marks the pointer where it's to be, and the arrows the panel
+// has from before, if it's done drawing them. flush calls it: the places
+// it passed between two updates were never on the panel, and want
+// nothing.
+//
+// The panel is a third of a second drawing an arrow, and what's drawn
+// over it meanwhile waits till it's done (the two would mix up). Taken
+// off first, as it once was, the old arrow kept the new one waiting
+// behind it: the pointer came a third of a second after the hand, two
+// thirds where the two overlapped. So the new one goes at once, where
+// the panel isn't busy, and the old one stays till it can go: on its
+// way, the pointer is two or three arrows, the last of them where the
+// hand is.
 func (a *App) ptrSync() {
 	p := &a.ptr
 	if b := a.C.Bounds(); p.placed && !p.at.In(b) { // the screen turned
 		p.at = image.Pt(min(max(p.at.X, b.Min.X), b.Max.X-1), min(max(p.at.Y, b.Min.Y), b.Max.Y-1))
 	}
-	want := p.shown && !a.locked && !a.ink // ink is its own pointer, and the pen mode's updates aren't to be gone over
-	if want == p.onPanel && (!want || p.at == p.panelAt) {
+	if a.locked { // the lock's page is over them all
+		p.onPanel, p.stale = false, nil
 		return
 	}
-	if p.onPanel {
-		a.ptrMark(ptrBox(p.panelAt))
+	now := time.Now()
+	settle := settleTime()
+	drawn := func(sent time.Time) bool { return now.Sub(sent) >= settle }
+	want := p.shown && !a.ink // ink is its own pointer, and the pen mode's updates aren't to be gone over
+	move := want && (!p.onPanel || p.at != p.panelAt)
+	if move {
+		// Not over an arrow still being drawn: once it's done, the two
+		// go as one update. Nor too soon after the last: the panel takes
+		// a few at a time, and they'd all be behind the hand.
+		box := ptrBox(p.at)
+		busy := now.Sub(p.markAt) < ptrStep ||
+			p.onPanel && !p.sentAt.IsZero() && !drawn(p.sentAt) && box.Overlaps(ptrBox(p.panelAt))
+		for _, s := range p.stale {
+			busy = busy || !drawn(s.sent) && box.Overlaps(ptrBox(s.at))
+		}
+		move = !busy
 	}
-	if want {
-		a.ptrMark(ptrBox(p.at))
+	if p.onPanel && (move || !want) {
+		if p.sending || !p.sentAt.IsZero() { // marked only, it never got there
+			p.stale = append(p.stale, ptrArrow{p.panelAt, p.sentAt, p.sending})
+		}
+		p.onPanel, p.sending = false, false
 	}
-	p.onPanel, p.panelAt = want, p.at
+	var marks []image.Rectangle
+	if move {
+		marks = append(marks, ptrBox(p.at))
+		p.onPanel, p.panelAt, p.markAt, p.sentAt = true, p.at, now, time.Time{}
+	}
+	rest := p.stale[:0]
+	for _, s := range p.stale {
+		if !s.sent.IsZero() && drawn(s.sent) {
+			marks = append(marks, ptrBox(s.at))
+		} else {
+			rest = append(rest, s)
+		}
+	}
+	p.stale = rest
+	// Two that overlap are one update: apart, the second would wait for
+	// the first.
+	for i := 0; i < len(marks); i++ {
+		for j := i + 1; j < len(marks); j++ {
+			if marks[i].Overlaps(marks[j]) {
+				marks[i] = marks[i].Union(marks[j])
+				marks = slices.Delete(marks, j, j+1)
+				j = i // again: it's bigger now
+			}
+		}
+	}
+	for _, r := range marks {
+		a.ptrMark(r)
+	}
+}
+
+// ptrFlushed is flush sending r, the pointer stamped in it: the arrow's
+// on its way if it's in there, and the old ones in there are off the
+// panel with it.
+func (a *App) ptrFlushed(r image.Rectangle) {
+	p := &a.ptr
+	in := func(at image.Point) bool { return ptrBox(at).Intersect(a.C.Bounds()).In(r) }
+	if p.onPanel && p.sentAt.IsZero() && in(p.panelAt) {
+		p.sending = true
+	}
+	p.stale = slices.DeleteFunc(p.stale, func(s ptrArrow) bool { return !s.sending && in(s.at) })
+}
+
+// ptrSent is that update given to the panel: it draws the arrow from
+// now.
+func (a *App) ptrSent() {
+	p := &a.ptr
+	now := time.Now()
+	if p.sending {
+		p.sending, p.sentAt = false, now
+	}
+	for i, s := range p.stale {
+		if s.sending { // moved on while it was sent
+			p.stale[i].sending, p.stale[i].sent = false, now
+		}
+	}
 }
 
 // ptrMark sends r by the fast waveform; with grays in it, it's cleaned
@@ -314,7 +408,7 @@ func (a *App) ptrTick() {
 	if p.shown && !p.down && still > ptrHide {
 		p.shown = false
 	}
-	if len(p.trail) > 0 && still > ptrRest && !a.ink {
+	if len(p.trail) > 0 && still > ptrRest && len(p.stale) == 0 && !a.ink {
 		a.ptrSync() // first: what it marks may add to the trail
 		for _, r := range p.trail {
 			a.Mark(r, true)

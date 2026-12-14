@@ -149,8 +149,10 @@ func TestPointerLocked(t *testing.T) {
 	}
 }
 
-// The panel gets the pointer where it is, by the fast waveform, and
-// loses it where it was; the places between two updates want nothing.
+// The panel gets the pointer where it is, by the fast waveform, at once
+// where it isn't busy; the arrow from before stays till the panel's done
+// drawing it, and goes then. The places between two updates want
+// nothing.
 func TestPointerOnPanel(t *testing.T) {
 	a := mouseApp(&mouseProg{})
 	a.SetPointerSpeed(0.5)
@@ -159,6 +161,7 @@ func TestPointerOnPanel(t *testing.T) {
 		for {
 			a.flush()
 			a.blitting = false
+			a.ptrSent()
 			select {
 			case j := <-a.jobs:
 				js = append(js, j)
@@ -175,6 +178,19 @@ func TestPointerOnPanel(t *testing.T) {
 		}
 		return false
 	}
+	covers := func(js []blitJob, p image.Point) bool {
+		return slices.ContainsFunc(js, func(j blitJob) bool { return p.In(j.img.Rect) })
+	}
+	later := func(d time.Duration) { // as if d had passed
+		p := &a.ptr
+		p.markAt = p.markAt.Add(-d)
+		if !p.sentAt.IsZero() {
+			p.sentAt = p.sentAt.Add(-d)
+		}
+		for i := range p.stale {
+			p.stale[i].sent = p.stale[i].sent.Add(-d)
+		}
+	}
 	in := image.Pt(ptrScale, 3*ptrScale) // a black dot of the arrow, from its tip
 	a.onMouse(mouseEv{dx: 1, at: time.Now()})
 	first := a.ptr.at
@@ -184,20 +200,89 @@ func TestPointerOnPanel(t *testing.T) {
 	}
 	a.onMouse(mouseEv{dx: 50, at: time.Now()}) // on the way: never shown
 	a.onMouse(mouseEv{dx: 100, dy: 100, at: time.Now()})
+	if js = next(); len(js) != 0 {
+		t.Errorf("%d updates right after the last arrow, want none yet", len(js))
+	}
+	// A moment on, the new arrow, away from the one being drawn: at
+	// once, that one left alone.
+	later(ptrStep)
+	second := a.ptr.at
 	js = next()
-	if black(js, first.Add(in)) || !black(js, a.ptr.at.Add(in)) {
-		t.Errorf("want it gone from %v and at %v", first, a.ptr.at)
+	if len(js) != 1 || !black(js, second.Add(in)) || covers(js, first.Add(in)) || len(a.ptr.stale) != 1 {
+		t.Errorf("%d updates, %d old arrows: want the arrow at %v and the one at %v left for now", len(js), len(a.ptr.stale), second, first)
 	}
 	for _, j := range js {
-		if mid := first.Add(image.Pt(50, 0)).Add(in); mid.In(j.img.Rect) && j.img.Rect.Dx() < 100 {
+		if mid := first.Add(image.Pt(50, 0)).Add(in); mid.In(j.img.Rect) {
 			t.Errorf("an update at %v, where it only passed", j.img.Rect)
 		}
 	}
+	// The panel done with the first: it goes.
+	later(settleTime())
+	js = next()
+	if len(js) != 1 || !covers(js, first.Add(in)) || black(js, first.Add(in)) || len(a.ptr.stale) != 0 {
+		t.Errorf("%d updates, %d old arrows: want the one at %v gone", len(js), len(a.ptr.stale), first)
+	}
+	// Moved a little, over itself, long drawn: both in one update.
+	a.onMouse(mouseEv{dx: 20, at: time.Now()})
+	js = next()
+	if len(js) != 1 || !black(js, a.ptr.at.Add(in)) || !ptrBox(second).Intersect(a.C.Bounds()).In(js[0].img.Rect) || len(a.ptr.stale) != 0 {
+		t.Errorf("%d updates, want one with the arrow at %v and the one at %v gone", len(js), a.ptr.at, second)
+	}
+	// And again, over the one being drawn now: once the panel's done
+	// with it.
+	third := a.ptr.at
+	a.onMouse(mouseEv{dx: -20, at: time.Now()})
+	later(ptrStep)
+	if js = next(); len(js) != 0 || a.ptr.panelAt != third {
+		t.Errorf("%d updates over an arrow still being drawn", len(js))
+	}
+	later(settleTime())
+	js = next()
+	if len(js) != 1 || !black(js, a.ptr.at.Add(in)) || !ptrBox(third).Intersect(a.C.Bounds()).In(js[0].img.Rect) || len(a.ptr.stale) != 0 {
+		t.Errorf("%d updates, want one with the arrow at %v and the one at %v gone", len(js), a.ptr.at, third)
+	}
 	// Still a while, it goes.
+	later(settleTime())
 	a.ptr.moved = time.Now().Add(-ptrHide - time.Second)
 	a.ptrTick()
 	if js = next(); a.ptr.shown || black(js, a.ptr.at.Add(in)) || len(js) == 0 {
 		t.Errorf("shown %v after %v still, %d updates", a.ptr.shown, ptrHide, len(js))
+	}
+}
+
+// An arrow marked but never sent (the panel was busy, and it moved on)
+// isn't on the panel, and isn't taken off it; an update over an old one
+// takes it off.
+func TestPointerStale(t *testing.T) {
+	a := mouseApp(&mouseProg{})
+	a.onMouse(mouseEv{dx: 1, at: time.Now()})
+	a.ptrSync() // marked: the blit's busy
+	a.ptr.markAt = a.ptr.markAt.Add(-ptrStep)
+	a.onMouse(mouseEv{dx: 100, at: time.Now()})
+	a.ptrSync()
+	if len(a.ptr.stale) != 0 {
+		t.Errorf("%d old arrows, want none: the first never went", len(a.ptr.stale))
+	}
+	for len(a.dirty) > 0 { // where it was marked first, then where it is
+		a.flush()
+		a.blitting = false
+		a.ptrSent()
+		<-a.jobs
+	}
+	if a.ptr.sentAt.IsZero() {
+		t.Fatal("the arrow's sent, and it isn't said")
+	}
+	a.ptr.markAt = a.ptr.markAt.Add(-ptrStep)
+	a.onMouse(mouseEv{dx: -100, dy: 100, at: time.Now()})
+	a.ptrSync()
+	if len(a.ptr.stale) != 1 {
+		t.Fatalf("%d old arrows, want the one sent", len(a.ptr.stale))
+	}
+	a.Mark(a.C.Bounds(), true) // all of it drawn again
+	a.dirty = a.dirty[len(a.dirty)-1:]
+	a.flush()
+	if len(a.ptr.stale) != 0 {
+		t.Errorf("%d old arrows after an update over them", len(a.ptr.stale))
 	}
 }
 

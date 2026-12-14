@@ -214,8 +214,11 @@ first move. Its button is a finger where the arrow points: a click is a
 tap, the button held a finger held, held and moved a swipe or a stroke
 (a list scrolled, text selected, a window's edge dragged). So what a
 finger does, it does; there's no wheel, and the other buttons do
-nothing. The panel takes a quarter of a second to draw the arrow: it
-follows the hand in steps, not smoothly. Still for 20 s, it goes, till
+nothing. The panel takes a third of a second to draw the arrow, so it
+can't glide: the new arrow is drawn at once where the hand is, and the
+one before goes when the panel's done with it. On its way the pointer
+is two or three arrows, the last of them the hand's; moved less than
+its own size, it waits for the panel, a third of a second a step. Still for 20 s, it goes, till
 the mouse moves again; locked, the mouse does nothing, as touch doesn't.
 Settings, **A mouse's pointer**: how far it goes for a move, half as
 far to three times.
@@ -1662,7 +1665,8 @@ Changed cells only are redrawn; small black & white changes use
 the fast DU waveform and get a GL16 cleanup within a few seconds, bigger ones
 use GL16, and after a few screenfuls of change the terminal gets one GC16
 flash. Updates never overlap a refresh still in flight (on sunxi that mixes
-both up).
+both up): an update over one waits for it, a third of a second for a
+small one. Updates apart don't wait, four small ones at a time.
 
 DU can't show gray, so what it draws is sent rounded to black and white:
 crisp, if without smooth edges till the GL16 cleanup puts them in. (Sent

@@ -556,6 +556,7 @@ func (a *App) loop(touches <-chan TouchEv, keys <-chan KeyMsg, mice <-chan mouse
 		case err := <-a.done:
 			a.stats.event("blit done", 0)
 			a.blitting = false
+			a.ptrSent()
 			if err != nil {
 				log.Print(err)
 			}
@@ -1208,6 +1209,7 @@ func (a *App) flush() {
 			stampPointer(img, a.ptr.panelAt)
 		}
 	}
+	a.ptrFlushed(d.r)
 	flash := a.flash && d.r == a.C.Bounds()
 	if !flash && d.ui && !a.flashR.Empty() && a.flashR.In(d.r) {
 		flash, a.flashR = true, image.Rectangle{}
@@ -1299,6 +1301,7 @@ func (a *App) WaitBlit() {
 			log.Print(err)
 		}
 		a.blitting = false
+		a.ptrSent()
 	}
 }
 

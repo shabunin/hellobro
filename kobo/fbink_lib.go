@@ -34,6 +34,8 @@ type refresh struct {
 	marker C.uint32_t
 	r      image.Rectangle
 	pen    bool
+	du     bool      // the fast waveform's, out of pen mode
+	sent   time.Time //
 }
 
 // maxInflight bounds the refreshes queued in the panel driver. It takes
@@ -44,6 +46,14 @@ const maxInflight = 2
 // penInflight is the same for ink in pen mode: its pieces are small, and
 // a few may be in the panel at once.
 const penInflight = 4
+
+// smallInflight is the same for a small update out of pen mode (the
+// pointer's arrow, a typed letter): each is in the panel a third of a
+// second, and the next, somewhere else, needn't wait for it.
+const (
+	smallInflight = 4
+	smallArea     = 10000 // pixels: two arrows side by side
+)
 
 func openFbinkLib() (fbBackend, error) {
 	l := &fbinkLib{}
@@ -125,7 +135,11 @@ func (l *fbinkLib) blit(img *image.Gray, r image.Rectangle, waveform string, fla
 		}
 	}
 	if !pen {
-		l.waitInflight(maxInflight - 1)
+		n := maxInflight
+		if Area(r) <= smallArea {
+			n = smallInflight
+		}
+		l.waitInflight(n - 1)
 	}
 	waited = time.Since(start) - toggled
 	cfg := l.cfg
@@ -139,7 +153,7 @@ func (l *fbinkLib) blit(img *image.Gray, r image.Rectangle, waveform string, fla
 	if rc < 0 {
 		return fmt.Errorf("fbink blit %v: %d", r, rc)
 	}
-	l.inflight = append(l.inflight, refresh{C.fbink_get_last_marker(), r, pen})
+	l.inflight = append(l.inflight, refresh{C.fbink_get_last_marker(), r, pen, waveform == "DU", time.Now()})
 	if d := time.Since(start); d > 150*time.Millisecond { // a freeze, for ink: where it went
 		log.Printf("fbink: %s %dx%d took %v: pen mode %v, waits %v, the update %v; %d in flight",
 			waveform, r.Dx(), r.Dy(), d.Round(time.Millisecond), toggled.Round(time.Millisecond),
@@ -151,7 +165,14 @@ func (l *fbinkLib) blit(img *image.Gray, r image.Rectangle, waveform string, fla
 // waitInflight waits for the oldest refreshes until at most n are left.
 func (l *fbinkLib) waitInflight(n int) {
 	for len(l.inflight) > n {
-		C.fbink_wait_for_complete(l.fd, l.inflight[0].marker)
+		f := l.inflight[0]
+		start := time.Now()
+		C.fbink_wait_for_complete(l.fd, f.marker)
+		// Kept waiting, we know how long the panel took over it: what
+		// the pointer goes by, not to be.
+		if now := time.Now(); f.du && Area(f.r) <= smallArea && now.Sub(start) > 5*time.Millisecond {
+			panelTook(now.Sub(f.sent))
+		}
 		l.inflight = l.inflight[1:]
 	}
 }

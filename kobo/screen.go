@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -108,6 +109,35 @@ func (s *screen) setRotation(rota int) error {
 	return nil
 }
 
+// panelSettle is how long the panel takes over a small update by the
+// fast waveform, as last measured (0: not yet): a third of a second,
+// more when it's cold. What's drawn can't be drawn over till then, so
+// the pointer's old arrow is left that long before it's taken off.
+var panelSettle atomic.Int64
+
+const (
+	settleDefault = 350 * time.Millisecond
+	settleMargin  = 20 * time.Millisecond
+)
+
+// panelTook notes a measure of it: a longer one at once, a shorter one
+// by and by, since the cost of thinking it's done too early is a wait.
+func panelTook(d time.Duration) {
+	d = min(max(d, 150*time.Millisecond), 600*time.Millisecond)
+	if old := time.Duration(panelSettle.Load()); old != 0 && d < old {
+		d = (3*old + d) / 4
+	}
+	panelSettle.Store(int64(d))
+}
+
+// settleTime is how long to leave an update before drawing over it.
+func settleTime() time.Duration {
+	if d := time.Duration(panelSettle.Load()); d != 0 {
+		return d + settleMargin
+	}
+	return settleDefault + settleMargin
+}
+
 func (s *screen) blit(img *image.Gray, r image.Rectangle, waveform string, flash bool) error {
 	r = r.Intersect(img.Bounds())
 	if r.Empty() {
@@ -124,6 +154,9 @@ func (s *screen) blit(img *image.Gray, r image.Rectangle, waveform string, flash
 		ink := ""
 		if s.inks > 0 {
 			ink = fmt.Sprintf("; ink to the panel avg %v, max %v", (s.inkTotal / time.Duration(s.inks)).Round(time.Millisecond), s.inkMax.Round(time.Millisecond))
+		}
+		if d := time.Duration(panelSettle.Load()); d != 0 {
+			ink += fmt.Sprintf("; a small one's on the panel in %v", d.Round(time.Millisecond))
 		}
 		log.Printf("blits: %d in the last %.0fs, avg %v, slowest %v, avg %d px%s",
 			s.blits, time.Since(s.statsAt).Seconds(), (s.total / time.Duration(s.blits)).Round(time.Millisecond),
