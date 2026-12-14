@@ -248,6 +248,88 @@ func TestRenderTouched(t *testing.T) {
 	}
 }
 
+// Letters typed along a line go on screen a cell each, the cursor not
+// drawn till the keys rest: then nothing's drawn over a cell the panel
+// is still at. An arrow's move, or one over text that's there, shows the
+// cursor at once.
+func TestTypedAlong(t *testing.T) {
+	a := &bro{App: &kobo.App{F: kobo.LoadFonts()}}
+	a.tv.fontPx = termFontDefault
+	a.C = kobo.Canvas{Gray: image.NewGray(image.Rect(0, 0, 1000, 700))}
+	a.C.Fill(a.C.Bounds(), kobo.White)
+	tr := testTerm(a)
+	tr.pane.p = kobo.NewPanel(a.F, "Terminal", image.Rect(10, 10, 990, 690), "")
+	a.paneGeometry(tr)
+	v := &tr.pane
+	tr.emu = vt.NewSafeEmulator(v.cols, v.rows)
+	tr.size = image.Pt(v.cols, v.rows)
+	tr.state = termConnected
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := tr.emu.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	f := a.face(tr)
+	cell := func(x int) image.Rectangle {
+		return image.Rect(v.grid.Min.X+x*f.cw, v.grid.Min.Y, v.grid.Min.X+(x+1)*f.cw, v.grid.Min.Y+f.ch)
+	}
+	cursor := func() int { // the column it's drawn in, -1: nowhere
+		for x := range v.shown[0] {
+			if v.shown[0][x].cursor {
+				return x
+			}
+		}
+		return -1
+	}
+	step := func(out string, typed bool) image.Rectangle {
+		tr.typedAt = time.Time{}
+		if typed {
+			tr.typedAt = time.Now()
+		}
+		v.fastArea = image.Rectangle{}
+		tr.write([]byte(out))
+		a.renderTerm(tr)
+		return v.fastArea
+	}
+	if step("$ ", false); cursor() != 2 {
+		t.Fatalf("the prompt: the cursor at %d, want 2", cursor())
+	}
+	for i, c := range "ab c" {
+		if got := step(string(c), true); cursor() != -1 || c != ' ' && got != cell(2+i) {
+			t.Errorf("%q typed: the cursor at %d (want none yet), drawn fast %v (want its cell, %v)", c, cursor(), got, cell(2+i))
+		}
+	}
+	// The keys at rest: the cursor, and nothing to clean up after it.
+	v.curHold = time.Now().Add(-time.Millisecond)
+	if got := step("", false); cursor() != 6 || !got.Empty() || !v.curHold.IsZero() {
+		t.Errorf("at rest: the cursor at %d (want 6), drawn fast %v (want nothing to clean)", cursor(), got)
+	}
+	// Not typed along: at once.
+	for _, c := range []struct {
+		what, out string
+		typed     bool
+		at        int
+	}{
+		{"an arrow left", "\x1b[D", false, 5},
+		{"l in vim, over a letter", "\x1b[C", true, 6},
+		{"backspace", "\b \b", false, 5},
+		{"a letter after a long while, an echo that's not the key's", "d", false, 6},
+		{"a letter before others: the line's redrawn", "\x1b[3Gx", true, 3},
+	} {
+		if step(c.out, c.typed); cursor() != c.at {
+			t.Errorf("%s: the cursor at %d, want %d", c.what, cursor(), c.at)
+		}
+	}
+	// And typed along with the setting off: with each letter.
+	a.set = settings{"term-cursor": 1}
+	if step("\x1b[7Ge", true); cursor() != 7 {
+		t.Errorf("the setting off: the cursor at %d, want 7", cursor())
+	}
+}
+
 // testTerm is a terminal window, the only one, and the terminals' cells
 // sized.
 func testTerm(a *bro) *termSession {

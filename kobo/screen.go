@@ -116,19 +116,34 @@ func (s *screen) setRotation(rota int) error {
 var panelSettle atomic.Int64
 
 const (
-	settleDefault = 350 * time.Millisecond
+	settleDefault = 330 * time.Millisecond
 	settleMargin  = 20 * time.Millisecond
 )
 
-// panelTook notes a measure of it: a longer one at once, a shorter one
-// by and by, since the cost of thinking it's done too early is a wait.
+// panelTook notes a measure of it, into a running mean. The measures
+// stray (an update behind a big one takes twice as long, 600 ms and
+// more), so each counts a quarter and only as far as the panel's usual
+// range: thought done too early, an update over it waits the rest out
+// (blit does that); thought done too late, the pointer, moved a little,
+// is that much later each step.
 func panelTook(d time.Duration) {
-	d = min(max(d, 150*time.Millisecond), 600*time.Millisecond)
-	if old := time.Duration(panelSettle.Load()); old != 0 && d < old {
+	settleSeen.n.Add(1)
+	if lo := settleSeen.lo.Load(); lo == 0 || int64(d) < lo {
+		settleSeen.lo.Store(int64(d))
+	}
+	if int64(d) > settleSeen.hi.Load() {
+		settleSeen.hi.Store(int64(d))
+	}
+	d = min(max(d, 200*time.Millisecond), 450*time.Millisecond)
+	if old := time.Duration(panelSettle.Load()); old != 0 {
 		d = (3*old + d) / 4
 	}
 	panelSettle.Store(int64(d))
 }
+
+// settleSeen is the measures since the log last said them: how many,
+// the shortest, the longest.
+var settleSeen struct{ n, lo, hi atomic.Int64 }
 
 // settleTime is how long to leave an update before drawing over it.
 func settleTime() time.Duration {
@@ -155,8 +170,9 @@ func (s *screen) blit(img *image.Gray, r image.Rectangle, waveform string, flash
 		if s.inks > 0 {
 			ink = fmt.Sprintf("; ink to the panel avg %v, max %v", (s.inkTotal / time.Duration(s.inks)).Round(time.Millisecond), s.inkMax.Round(time.Millisecond))
 		}
-		if d := time.Duration(panelSettle.Load()); d != 0 {
-			ink += fmt.Sprintf("; a small one's on the panel in %v", d.Round(time.Millisecond))
+		if n := settleSeen.n.Swap(0); n != 0 {
+			ink += fmt.Sprintf("; a small one's on the panel in %v (%d measured, %v to %v)", time.Duration(panelSettle.Load()).Round(time.Millisecond),
+				n, time.Duration(settleSeen.lo.Swap(0)).Round(time.Millisecond), time.Duration(settleSeen.hi.Swap(0)).Round(time.Millisecond))
 		}
 		log.Printf("blits: %d in the last %.0fs, avg %v, slowest %v, avg %d px%s",
 			s.blits, time.Since(s.statsAt).Seconds(), (s.total / time.Duration(s.blits)).Round(time.Millisecond),

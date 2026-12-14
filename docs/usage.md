@@ -598,6 +598,13 @@ ended is noted above it.
   arrow keys, as in xterm. Swiped across, it's the wheel's other way,
   for a program that asked for the mouse; nothing else there goes
   sideways.
+- Letters typed along a line go on screen at once, each in its own
+  cell; the cursor isn't drawn with them, but once the keys have rested
+  a second. (Drawn after each letter, the next letter went over it, and
+  the panel, a third of a second at a cell, kept it waiting: typing
+  showed three times a second.) An arrow's move, backspace, a letter
+  put in before others show the cursor at once, as before. Settings,
+  **The cursor, typing along a line**, has it after each letter again.
 - Ctrl+= / Ctrl+- / Ctrl+0: font size, the terminal in focus's: the
   others keep theirs. A new terminal takes the size last set. Each
   window's is kept with the layout in `hellobro.json`.
@@ -1666,7 +1673,9 @@ the fast DU waveform and get a GL16 cleanup within a few seconds, bigger ones
 use GL16, and after a few screenfuls of change the terminal gets one GC16
 flash. Updates never overlap a refresh still in flight (on sunxi that mixes
 both up): an update over one waits for it, a third of a second for a
-small one. Updates apart don't wait, four small ones at a time.
+small one. Updates apart don't wait, four small ones at a time: the
+pointer's arrows, and letters typed along a line, the cursor left for
+later so each is a cell of its own.
 
 DU can't show gray, so what it draws is sent rounded to black and white:
 crisp, if without smooth edges till the GL16 cleanup puts them in. (Sent

@@ -51,6 +51,8 @@ const (
 	termTyping    = time.Second            // after a key, a pane not in focus waits
 	termUnseen    = 250 * time.Millisecond // a session off screen reads a trickle of output this often
 	termFullEvery = 3 * time.Second        // and this often we compare all the cells, not only the touched rows
+	termCursorLag = time.Second            // typed along a line, the cursor's drawn once the keys rest this long
+	termTypedEcho = 500 * time.Millisecond // a letter's echo comes this soon after its key, from afar too
 	termCalmAfter = 5 * time.Second        // untouched this long, a terminal changing by itself calms (term-calm)
 )
 
@@ -125,6 +127,7 @@ type termSession struct {
 	seen     atomic.Bool   // its cells show: its output is read as it comes, else in batches
 	title    string
 	keyAt    time.Time // a key last went to it
+	typedAt  time.Time // and a letter, or a space
 	notifyAt time.Time // its last notice
 
 	password string    // typed for this connection, for connecting again (only kept in memory)
@@ -146,6 +149,8 @@ type termPane struct {
 	launch       *launchUI       // the launcher's tiles, in ink
 	menu         menuPlaced      // the launcher's tiles (launcher.go)
 	cursorY      int             // the row the cursor was drawn on
+	curAt        image.Point     // where the cursor was, drawn or not
+	curHold      time.Time       // typed along its line, it's not drawn till then
 	scroll       int             // rows back in what scrolled off (the main screen's), 0: the screen as it is
 	scrollShown  int             // as drawn
 	scrollOf     int             // how many rows there were to go back in, then: more since, it's that much further back
@@ -502,7 +507,9 @@ func (a *bro) renderTerm(t *termSession) {
 	type changed struct {
 		y, from, to int
 		gray        bool
+		bare        bool // the cursor come to an empty cell, no more: nothing to clean up after
 	}
+	lag := a.setting("term-cursor") == "rest"
 	var rows []changed
 	var cells []image.Point
 	t.mu.Lock()
@@ -528,11 +535,31 @@ func (a *bro) renderTerm(t *termSession) {
 	cur := emu.CursorPosition()
 	cur.Y += back
 	showCursor := !emu.CursorHidden()
+	// The panel is a third of a second drawing a cell, and what's drawn
+	// over it meanwhile waits till it's done. The cursor drawn after
+	// each letter, the next letter went over it, and waited: typing came
+	// on screen three times a second. So while letters are typed along a
+	// line the cursor isn't drawn: each goes into a cell of its own, at
+	// once, and the cursor after them when the keys rest.
+	now := time.Now()
+	if cur != pn.curAt {
+		if lag && showCursor && now.Sub(t.typedAt) < termTypedEcho && pn.typedAlong(emu, back, cur) {
+			pn.curHold = now.Add(termCursorLag)
+		} else {
+			pn.curHold = time.Time{}
+		}
+		pn.curAt = cur
+	}
+	if now.Before(pn.curHold) {
+		showCursor = false
+	} else {
+		pn.curHold = time.Time{}
+	}
 	for y := 0; y < pn.rows; y++ {
 		if !full && !touched[y] && y != pn.cursorY && y != cur.Y {
 			continue
 		}
-		c := changed{y, -1, -1, false}
+		c := changed{y, -1, -1, false, true}
 		shown := pn.shown[y]
 		var k cellKey
 		var left *kgHolder
@@ -555,6 +582,7 @@ func (a *bro) renderTerm(t *termSession) {
 			if k.same(&shown[x]) {
 				continue
 			}
+			c.bare = c.bare && k.cursor && blank(k.content) && blank(shown[x].content)
 			shown[x] = k
 			cells = append(cells, image.Pt(x, y))
 			if c.from < 0 {
@@ -585,10 +613,13 @@ func (a *bro) renderTerm(t *termSession) {
 	}
 	for _, c := range rows {
 		r := image.Rect(pn.grid.Min.X+c.from*f.cw, pn.grid.Min.Y+c.y*f.ch, pn.grid.Min.X+(c.to+1)*f.cw, pn.grid.Min.Y+(c.y+1)*f.ch)
-		r = r.Inset(-1).Intersect(pn.grid)
-		v.churn += kobo.Area(r)
 		fast := !c.gray && !big && !v.calm
-		if fast {
+		if !fast {
+			r = r.Inset(-1)
+		} // the fast ones just their cells: a letter beside the last one typed isn't over it
+		r = r.Intersect(pn.grid)
+		v.churn += kobo.Area(r)
+		if fast && !c.bare {
 			if pn.fastArea.Empty() {
 				pn.fastAt = time.Now()
 			}
@@ -599,6 +630,38 @@ func (a *bro) renderTerm(t *termSession) {
 }
 
 func bw(g uint8) bool { return g == 0 || g == 255 }
+
+func blank(content string) bool { return content == "" || content == " " }
+
+// typedAlong says whether the cursor came to cur as letters typed along
+// a line take it: to the right in its row, the cell it left another
+// letter now, or (a space) empty with nothing after it. Not an arrow's
+// move, nor vim's l: the cursor's wanted at once there.
+func (pn *termPane) typedAlong(emu interface {
+	CellAt(x, y int) *uv.Cell
+	ScrollbackCellAt(x, y int) *uv.Cell
+	ScrollbackLen() int
+}, back int, cur image.Point) bool {
+	old := pn.curAt
+	if cur.Y != old.Y || cur.X <= old.X || old.Y < 0 || old.Y >= len(pn.shown) || old.X < 0 || cur.X > len(pn.shown[old.Y]) {
+		return false
+	}
+	content := func(x int) string {
+		if cl := scrolledCell(emu, back, x, old.Y); cl != nil {
+			return cl.Content
+		}
+		return ""
+	}
+	if c := content(old.X); !blank(c) {
+		return c != pn.shown[old.Y][old.X].content
+	}
+	for x := old.X; x < len(pn.shown[old.Y]); x++ {
+		if !blank(content(x)) {
+			return false
+		}
+	}
+	return true
+}
 
 // scrolledCell is the cell at x, y of a panel scrolled back rows back:
 // one that scrolled off, above the screen's that are still in sight.
@@ -1226,7 +1289,8 @@ func (a *bro) termTick() {
 	typing := focus != nil && time.Since(focus.keyAt) < termTyping
 	if time.Since(v.drawnAt) >= termFrame {
 		for _, t := range ts {
-			if !t.connected() || !t.dirty.Load() || !a.showing(t) {
+			due := !t.pane.curHold.IsZero() && time.Now().After(t.pane.curHold) // the cursor, held back while typed along
+			if !t.connected() || !t.dirty.Load() && !due || !a.showing(t) {
 				continue
 			}
 			if t != focus && (typing || time.Since(t.pane.drawnAt) < termBackFrame) {
@@ -1411,6 +1475,9 @@ func (a *bro) termKey(code uint16, value int32) bool {
 	} else if k, ok := termKeyEvent(code, *m); ok {
 		t.emu.SendKey(k)
 		t.keyAt = time.Now()
+	}
+	if printable && !m.ctrl && !m.alt && !m.meta && t.keyAt.After(t.typedAt) {
+		t.typedAt = t.keyAt
 	}
 	return true
 }
