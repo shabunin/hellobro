@@ -9,6 +9,7 @@ package main
 
 import (
 	"image"
+	"strings"
 	"time"
 )
 
@@ -25,6 +26,8 @@ type askBox struct {
 	sel         int       // the answer Enter picks
 	keysAt      time.Time // the keys answer from then on (a tap at once)
 	want, typed string    // askTyped's: the words wanted, and what's typed so far
+	field       bool      // askText's: any words will do
+	hint        string    // the box's, while it's empty
 	ui          *askUI
 	over        *inkOver
 }
@@ -58,8 +61,29 @@ func (a *bro) askTyped(title, text, want, yes string, do func()) {
 	a.drawAsk()
 }
 
+// askText asks for words: was is there to begin with, and do has what's
+// typed. The keyboard on the screen shows for it, if there's no other.
+func (a *bro) askText(title, text, hint, was, yes string, do func(text string)) {
+	a.vkAsk(true)
+	var q *askBox
+	a.choose(title, text, askOpt{yes, "", func() { do(strings.TrimSpace(q.typed)) }}, askOpt{"cancel", "", nil})
+	q = a.asking
+	q.field, q.hint, q.typed = true, hint, was
+	q.ui.typed.SetText(was)
+	q.ui.selAt = -1 // the keys into the box
+	a.drawAsk()
+}
+
+// box says whether there are words to type.
+func (q *askBox) box() bool { return q.want != "" || q.field }
+
 // ready says whether the first answer can be taken.
-func (q *askBox) ready() bool { return q.typed == q.want }
+func (q *askBox) ready() bool {
+	if q.field {
+		return strings.TrimSpace(q.typed) != ""
+	}
+	return q.typed == q.want
+}
 
 // overlay says whether something is up over the page: never over the
 // windows drawn for the workspaces' tiles (drawThumbs).
@@ -79,6 +103,9 @@ func (a *bro) answer(i int) {
 	}
 	a.asking = nil
 	q.over.gone()
+	if q.field {
+		a.vkAsk(false)
+	}
 	a.DrawPage()
 	if i >= 0 && q.opts[i].do != nil {
 		q.opts[i].do()

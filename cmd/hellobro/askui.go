@@ -40,7 +40,7 @@ func (u *askUI) Layout(gtx ink.Ctx) ink.Dims {
 	// The keys start on the answer Enter picks, or in the box to type in.
 	if u.selAt != q.sel {
 		u.selAt = q.sel
-		if q.want != "" {
+		if q.box() {
 			gtx.Focus(&u.typed)
 		} else {
 			gtx.Focus(&u.btn[q.sel])
@@ -63,7 +63,7 @@ func (u *askUI) Layout(gtx ink.Ctx) ink.Dims {
 			}
 		}
 	}
-	if q.want != "" {
+	if q.box() {
 		if u.typed.Changed(gtx) {
 			q.typed = u.typed.Text()
 		}
@@ -86,9 +86,13 @@ func (u *askUI) Layout(gtx ink.Ctx) ink.Dims {
 				l.Gray = th.Quiet
 				kids = append(kids, layout.Rigid(layout.Spacer{Height: th.Pad}.Layout), layout.Rigid(l.Layout))
 			}
-			if q.want != "" {
+			if q.box() {
+				hint := q.hint
+				if q.want != "" {
+					hint = "type: " + q.want
+				}
 				kids = append(kids, layout.Rigid(layout.Spacer{Height: th.Pad * 1.5}.Layout),
-					layout.Rigid(theme.Editor(th, &u.typed, "type: "+q.want).Layout))
+					layout.Rigid(theme.Editor(th, &u.typed, hint).Layout))
 			}
 			kids = append(kids, layout.Rigid(layout.Spacer{Height: th.Pad * 2}.Layout), layout.Rigid(u.buttons))
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)

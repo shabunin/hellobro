@@ -26,6 +26,7 @@ and written in Go.
 - **Calendar**: events and tasks, synced over CalDAV or from Google; the agenda on the sleep screen
 - **Music**: Linux players in Alpine, to Bluetooth headphones
 - **Settings**: Wi-Fi, Bluetooth, the battery, file sharing, updates over Wi-Fi
+- **Deskflow**: your computer's mouse and keyboard, gone over the edge of its screen onto the Kobo's
 
 ## Install
 

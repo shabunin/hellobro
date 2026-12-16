@@ -73,6 +73,7 @@ func (a *bro) Sleep() func() {
 	a.picker, a.Covered = nil, false // the sleep screen goes over it; waking draws the page
 	a.pausePlayers()                 // the Bluetooth audio goes with the radio: on again after, where it was
 	a.unmountAll(true)
+	a.deskStop()
 	a.radioStart()
 	r, s := &a.rs, &a.slp
 	r.discoverTo = time.Time{}
@@ -115,6 +116,7 @@ func (a *bro) Wake() {
 	if !s.wifiWas {
 		a.termKick()
 		a.mountAgain()
+		a.deskApply()
 		return
 	}
 	on := func() {
@@ -123,6 +125,7 @@ func (a *bro) Wake() {
 			a.Do(func() {
 				a.termKick()
 				a.mountAgain()
+				a.deskApply()
 			})
 			return err
 		})

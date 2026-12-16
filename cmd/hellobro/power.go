@@ -489,6 +489,9 @@ func (a *bro) powerDevices() string {
 	if a.relayOn() {
 		parts = append(parts, "relay on")
 	}
+	if a.desk.stop != nil {
+		parts = append(parts, "Deskflow on")
+	}
 	return strings.Join(parts, " · ")
 }
 

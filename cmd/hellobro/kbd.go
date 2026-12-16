@@ -38,7 +38,7 @@ func (a *bro) kbdGone() {
 
 func (a *bro) kbdStillGone(gen int) {
 	switch {
-	case gen != a.kbd.gen || a.Keyboard != "":
+	case gen != a.kbd.gen || a.hasKeyboard():
 	case a.Locked(): // the lock screen has its swipes
 	case a.vk.on: // there's the on-screen one
 	case a.slp.asleep || time.Since(a.slp.wokeAt) < 3*a.kbdWait():

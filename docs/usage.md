@@ -29,7 +29,7 @@ tabbed or stacked, or floating over them, on workspaces. A window is:
     Kobo, pairing, who's connected and sending what);
   - **Settings**, hellobro's own, in groups: Light; Power; Keyboard
     (the Bluetooth window when it's gone); Touch (touch marks, a
-    mouse's pointer, how workspaces turn by touch); At start (Nickel, the radios); Sharing (file sharing, the relay, mDNS,
+    mouse's pointer, how workspaces turn by touch); At start (Nickel, the radios); Sharing (file sharing, the relay, mDNS, Deskflow,
     CPU profiles); Terminal (notifications, the bar); Alpine;
     Keys;
   - **Battery**: the charge, the current it gives (mA, W), the gauge's
@@ -1683,6 +1683,44 @@ hellobro-keys@kobo.local`, in kitty, foot or another terminal that
 speaks kitty's keyboard protocol for Super and the releases (any other
 sends no Super: the Mod key is best Alt then).
 
+## A computer's mouse and keyboard (Deskflow)
+
+With [Deskflow](https://github.com/deskflow/deskflow) on a computer (or
+Barrier, Input Leap: the same protocol), its mouse goes past the edge of
+its screen onto the Kobo's, and what's typed there comes here, till the
+mouse goes back.
+
+1. On the computer: Deskflow as the server, and in its layout a screen
+   called `kobo` beside yours.
+2. On the Kobo: Settings, Sharing, **Deskflow**, on. It asks which
+   computer: its address (`192.168.1.5`, a port after a colon if it's
+   not 24800), and the screen's name after it if it isn't `kobo`. Or
+   `Deskflow: which computer` in the switcher.
+3. The first time, the Kobo shows the computer's fingerprint and asks
+   whether to trust it: Deskflow there shows its own. Enter says no, as
+   what types here can do whatever a keyboard can, a shell included.
+4. Then Deskflow asks on the computer whether the Kobo may connect. If
+   it doesn't, the Kobo's row in Settings says the ends of its
+   fingerprint, and it tries again every 10 s.
+
+**… the computer** in Settings says how it is: connected, or why not.
+
+The pointer is a mouse's ([A mouse or a trackpad](#a-mouse-or-a-trackpad)),
+with the same lag: typing is the best of it. The wheel is a finger
+dragged where the pointer is; the right and middle buttons do nothing.
+The keys are the Kobo's own layout's, whatever the computer's is set to
+(its language key, or the Kobo's, [Languages](#languages)): what comes
+is which key it is. That's so for a computer running Linux or Windows;
+a Mac's types Latin letters only. The computer's keyboard isn't one
+that's connected: the Kobo's own comes and goes as before. The clipboard
+isn't shared yet.
+
+It keeps Wi-Fi busy (the computer says it's there every few seconds), so
+it's off unless it's wanted. The Kobo sleeps as it would: the connection
+drops, and comes back once it wakes. The address is kept in
+`deskflow.conf`; `plain` at the end of its line is for a server with TLS
+off, and then anyone on the network can read what's typed.
+
 ## Updating over the air
 
 From a release (see the README's Install): send its bare `hellobro` as
@@ -1794,6 +1832,8 @@ Kobo's storage:
 | --- | --- |
 | `relay.conf` | where the relay goes ([relay.md](relay.md)) |
 | `id_ed25519`, `id_ed25519.pub` | the Kobo's own key, for SSH and the relay |
+| `deskflow.conf` | the computer whose mouse and keyboard come here ([Deskflow](#a-computers-mouse-and-keyboard-deskflow)) |
+| `deskflow.pem`, `deskflow_known` | the Kobo's own certificate for it, its key inside; the computers trusted |
 | `known_hosts` | host keys trusted on first use |
 | `authorized_keys` | computers paired for file sharing |
 | `ssh_host_ed25519_key` | the Kobo's host key, for file sharing |

@@ -34,7 +34,7 @@ func (u *settingsUI) Status() string { return "" }
 
 // opens says setting st is a row that opens something, not a choice.
 func (st setting) opens() bool {
-	return st.key == "keys" || st.key == "alpine-remove" || st.key == "languages" || st.key == "ai-prompts" || st.key == "ai-model"
+	return st.key == "keys" || st.key == "alpine-remove" || st.key == "languages" || st.key == "ai-prompts" || st.key == "ai-model" || st.key == "deskflow-host"
 }
 
 func (u *settingsUI) Layout(gtx ink.Ctx) ink.Dims {

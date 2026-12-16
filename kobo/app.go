@@ -197,8 +197,10 @@ type App struct {
 	footerQuit   string      // and on quit's; "": Esc
 	gaugeOverlay *image.Gray // the same for the Program's gauge
 
-	inputAt time.Time   // last touch or key
-	call    chan func() // work from goroutines, run on the UI loop
+	inputAt time.Time    // last touch or key
+	call    chan func()  // work from goroutines, run on the UI loop
+	keys    chan KeyMsg  // the keyboards' keys,
+	mice    chan mouseEv // and the mice's reports: the devices' here, and a Remote's
 
 	status     string          // the header's status text, as drawn
 	system     string          // the Program's say on the system (SetSystem), in the status
@@ -268,6 +270,7 @@ func New(cfg Config, prog Program) *App {
 	return &App{
 		prog: prog, cfg: cfg, scr: scr, F: LoadFonts(), cal: loadCalibrations(), gestures: map[int32]*Gesture{},
 		jobs: make(chan blitJob), done: make(chan error), call: make(chan func(), 64),
+		keys: make(chan KeyMsg, 256), mice: make(chan mouseEv, 1024),
 		inputAt: time.Now(), // idle from the start, not since 1970: the light, sleep and auto-exit count from here
 	}
 }
@@ -313,17 +316,15 @@ func (a *App) Run() {
 			go a.touch.run(touches)
 		}
 	}
-	keys := make(chan KeyMsg, 256)
-	mice := make(chan mouseEv, 1024)
-	go watchKeyboards(keys, mice)
+	go watchKeyboards(a.keys, a.mice)
 	for _, d := range a.devs {
 		if d.role() == "buttons" {
-			go watchButtons(d, keys)
+			go watchButtons(d, a.keys)
 		}
 	}
 	a.WaitBlit()
 	a.relayout()
-	a.loop(touches, keys, mice)
+	a.loop(touches, a.keys, a.mice)
 
 	a.prog.Exit()
 	a.WaitBlit()

@@ -70,6 +70,7 @@ var ptrShape = []string{
 // together (trackpad.go).
 type mouseEv struct {
 	dx, dy          int32
+	to              *image.Point // or where it is: a Remote's, which says that
 	buttons         []mouseButton
 	connected, gone string
 	fingers         int         // a swipe: how many,
@@ -196,6 +197,10 @@ func (a *App) onMouse(m mouseEv) {
 		a.ptrRoll(m)
 		return
 	}
+	to := p.at
+	if m.to != nil {
+		to = *m.to
+	}
 	if m.dx != 0 || m.dy != 0 {
 		speed := p.speed
 		if speed == 0 {
@@ -205,11 +210,13 @@ func (a *App) onMouse(m mouseEv) {
 		p.fy += float64(m.dy) * speed
 		dx, dy := math.Trunc(p.fx), math.Trunc(p.fy)
 		p.fx, p.fy = p.fx-dx, p.fy-dy
-		at := image.Pt(min(max(p.at.X+int(dx), b.Min.X), b.Max.X-1), min(max(p.at.Y+int(dy), b.Min.Y), b.Max.Y-1))
-		if at != p.at && p.down {
-			a.touchAt(TouchEv{Kind: TouchMove, slot: mouseSlot, At: m.at}, at)
+		to = to.Add(image.Pt(int(dx), int(dy)))
+	}
+	if to = image.Pt(min(max(to.X, b.Min.X), b.Max.X-1), min(max(to.Y, b.Min.Y), b.Max.Y-1)); to != p.at {
+		if p.down {
+			a.touchAt(TouchEv{Kind: TouchMove, slot: mouseSlot, At: m.at}, to)
 		}
-		p.at = at
+		p.at = to
 	}
 	p.shown, p.moved = true, time.Now()
 	for _, btn := range m.buttons {

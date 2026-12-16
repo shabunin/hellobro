@@ -56,6 +56,7 @@ type bro struct {
 	mnt     mountState // the hosts' files, mounted (mount.go)
 	share   shareState
 	relay   relayState
+	desk    deskState // a computer's mouse and keyboard (deskflow.go)
 	upd     updateState
 	net     netState // the header's network
 	pw      powerState
@@ -172,6 +173,7 @@ func (a *bro) Layout(L kobo.Layout) {
 	a.wmPlace()
 	a.wmFocusMoved()
 	a.wmStarts()
+	a.deskLaid()
 }
 
 func (a *bro) Enter(tab int) {}
@@ -226,6 +228,7 @@ func (a *bro) Exit() {
 	a.wmKeep(true)
 	a.ipcExit()
 	a.termCloseAll()
+	a.deskStop()
 	a.radioExit()
 	a.shareExit()
 	a.unmountAll(false)

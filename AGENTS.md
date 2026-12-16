@@ -28,6 +28,8 @@ run they freeze Nickel and draw an e-ink UI through FBInk.
 - `kobo/`: screen, input (touch, keyboards, a mouse's pointer), frame,
   sleep: what the apps share
 - `audio/`, `radio/`, `share/`: Bluetooth audio, Wi-Fi/BT, the SSH/SFTP server
+- `deskflow/`: a client of Deskflow's server, a computer's mouse and
+  keyboard here (`deskflow.go`, `kobo/remote.go`): the protocol, no screen
 - `server/`: a test SSH server (wish), its own Go module
 - `harness/`: runs the ARM binary under qemu-arm with fake hardware
 
@@ -68,6 +70,7 @@ FBInk, input FIFOs, stand-in Wi-Fi/Bluetooth and pretend sleep:
 harness/run.sh OUT ROTA FEED          # ROTA 0-3 (1, 3 landscape); FEED from harness/feeds
 MPRIS=1 harness/run.sh OUT 0 statbar   # a session bus with a stand-in mpv (harness/mpris)
 harness/relay.sh OUT                  # the relay, sshd playing the VPS
+harness/deskflow.sh OUT [ROTA]         # Deskflow's own server, on an Xvfb, sandboxed
 ```
 
 - Snapshots: `OUT/screen/snap-NNNN-b-after.png`. Look at them, don't guess.
@@ -177,6 +180,10 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
   127.0.0.1. The relay hands its connections to the share server in
   process (`share.Server.ServeConn`). The harness can't show this: the
   PC's loopback is up.
+- Deskflow's server on Wayland says nothing of keys repeated, so the
+  client repeats them itself, till a server says a repeat. A second
+  `deskflow-core` on a PC deletes the running one's IPC socket: never run
+  one outside `harness/deskflow.sh`'s sandbox.
 - sshd's `permitopen` matches the host name as asked: `127.0.0.1` and
   `localhost` are different.
 - Kobo's dhcpcd is 6.6.6, started by Nickel (`dhcpcd -d -z wlan0`). It

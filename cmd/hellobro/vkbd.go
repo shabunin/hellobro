@@ -394,7 +394,7 @@ func (a *bro) vkWanted() bool {
 		return a.vk.said > 0
 	}
 	set := a.setting("vkbd")
-	if a.vk.ask && a.Keyboard == "" && set != "none" {
+	if a.vk.ask && !a.hasKeyboard() && set != "none" {
 		return true
 	}
 	switch set {
@@ -405,7 +405,7 @@ func (a *bro) vkWanted() bool {
 		if a.slp.wokeAt.After(since) {
 			since = a.slp.wokeAt // the keyboard wakes up too
 		}
-		return a.Keyboard == "" && time.Since(since) >= vkAutoWait
+		return !a.hasKeyboard() && time.Since(since) >= vkAutoWait
 	}
 	return false
 }

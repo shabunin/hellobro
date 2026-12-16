@@ -5,6 +5,7 @@ package main
 // through its values; they're kept in the settings file.
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -162,6 +163,12 @@ var settingList = []setting{
 	{key: "mdns", label: "Show the Kobo as kobo.local (mDNS)",
 		values: []string{"on", "off"},
 		shown:  []string{"yes, while sharing", "no"}},
+	{key: "deskflow", label: "Deskflow: a computer's mouse and keyboard",
+		help:   "the computer's mouse, gone past the edge of its screen, comes here, and its keyboard with it; keeps Wi-Fi busy, so it costs battery",
+		values: []string{"off", "on"},
+		shown:  []string{"off", "on, while awake"}},
+	{key: "deskflow-host", label: "… the computer", title: "Deskflow: the computer",
+		values: []string{""}, shown: []string{""}}, // the question: deskflow.go
 	{key: "profile", label: "CPU profiles (make push-profile)",
 		help:   "for working on hellobro: what it spends its time on",
 		values: []string{"off", "on"},
@@ -255,6 +262,9 @@ func settingCommands() []*command {
 		case "languages":
 			cs = append(cs, &command{id: "languages", title: "Setting: Languages to type in, ticked", run: (*bro).openLangs})
 			continue
+		case "deskflow-host":
+			cs = append(cs, &command{id: "deskflow.host", title: "Deskflow: which computer…", detail: (*bro).deskShown, run: (*bro).deskAsk})
+			continue
 		case "alpine-remove":
 			cs = append(cs, &command{id: "alpine.remove", title: "Alpine: remove it…", run: (*bro).alpineRemoveAsk})
 			continue
@@ -323,7 +333,7 @@ func loadSettings() settings {
 func (s settings) save() {
 	var b strings.Builder
 	for _, st := range settingList {
-		if st.key != "bar" && st.key != "tabs" && st.key != "keys" && st.key != "alpine-remove" && st.key != "ai-prompts" { // kept in their own files, or none
+		if st.key != "bar" && st.key != "tabs" && st.key != "keys" && st.key != "alpine-remove" && st.key != "ai-prompts" && st.key != "deskflow-host" { // kept in their own files, or none
 			fmt.Fprintf(&b, "%s=%s\n", st.key, st.values[s[st.key]])
 		}
 	}
@@ -381,6 +391,9 @@ func (a *bro) pickSetting(i, v int) {
 	case "alpine-remove":
 		a.alpineRemoveAsk()
 		return
+	case "deskflow-host":
+		a.deskAsk()
+		return
 	case "languages":
 		a.openLangs()
 		return
@@ -408,6 +421,11 @@ func (a *bro) pickSetting(i, v int) {
 		switch st.key {
 		case "mdns", "relay":
 			a.shareApply()
+		case "deskflow":
+			a.deskApply()
+			if _, err := loadDesk(); errors.Is(err, errDeskNowhere) && a.setting(st.key) == "on" {
+				a.deskAsk()
+			}
 		case "profile":
 			profileOn.Store(a.setting(st.key) == "on")
 		case "alpine-bus":
@@ -466,6 +484,8 @@ func (a *bro) settingShown(i int) string {
 		return "pairing: code " + a.share.code
 	case st.key == "alpine-remove":
 		return alpineSummary()
+	case st.key == "deskflow-host":
+		return a.deskShown()
 	case st.key == "keys" && len(a.keys.named) == 0:
 		return "the defaults (keys.conf)"
 	case st.key == "keys":
