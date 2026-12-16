@@ -57,27 +57,46 @@ func (w *bookWin) linkAt(p image.Point) string {
 	}
 	best, far := "", 1<<30
 	for _, s := range pages {
-		for _, it := range w.pages[s.n].Items {
-			if it.Kind != book.ItemText || it.Link == "" {
-				continue
-			}
-			r := image.Rect(it.X, it.Y-it.Px, it.X+it.W, it.Y+it.Px/3).Add(s.at)
-			if d := linkReach - r.Dx(); d > 0 {
-				r.Min.X, r.Max.X = r.Min.X-d/2, r.Max.X+d-d/2
-			}
-			if d := linkReach - r.Dy(); d > 0 {
-				r.Min.Y, r.Max.Y = r.Min.Y-d/2, r.Max.Y+d-d/2
-			}
-			if !p.In(r) {
-				continue
-			}
-			m := r.Min.Add(r.Max).Div(2).Sub(p)
-			if d := m.X*m.X + m.Y*m.Y; d < far {
-				best, far = it.Link, d
-			}
+		if link, d := linkNear(w.pages[s.n].Items, p.Sub(s.at)); d < far {
+			best, far = link, d
 		}
 	}
 	return best
+}
+
+// itemBox is where it is on its page.
+func itemBox(it *book.Item) image.Rectangle {
+	if it.Kind == book.ItemText {
+		return image.Rect(it.X, it.Y-it.Px, it.X+it.W, it.Y+it.Px/3)
+	}
+	return image.Rect(it.X, it.Y, it.X+it.W, it.Y+it.H)
+}
+
+// linkNear is the link of items under p, or near enough for a finger,
+// the nearest, and how near (squared; no link: very far).
+func linkNear(items []book.Item, p image.Point) (string, int) {
+	best, far := "", 1<<30
+	for i := range items {
+		it := &items[i]
+		if it.Link == "" {
+			continue
+		}
+		r := itemBox(it)
+		if d := linkReach - r.Dx(); d > 0 {
+			r.Min.X, r.Max.X = r.Min.X-d/2, r.Max.X+d-d/2
+		}
+		if d := linkReach - r.Dy(); d > 0 {
+			r.Min.Y, r.Max.Y = r.Min.Y-d/2, r.Max.Y+d-d/2
+		}
+		if !p.In(r) {
+			continue
+		}
+		m := r.Min.Add(r.Max).Div(2).Sub(p)
+		if d := m.X*m.X + m.Y*m.Y; d < far {
+			best, far = it.Link, d
+		}
+	}
+	return best, far
 }
 
 // followLink shows what link points at, or goes to a chapter.

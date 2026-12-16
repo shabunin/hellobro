@@ -536,7 +536,8 @@ launcher: what hellobro has, as tiles to tap, in groups.
   ([Typing into another device](#typing-into-another-device)), and
   **SSH key**, which copies this Kobo's public key.
 - **Read and write**: **Books** (All Books), **Notebooks** (All
-  Notebooks), **New notebook**, then the last two books read (how far
+  Notebooks), **New notebook**, **[Browser](#browser)**, **Calendar**,
+  then the last two books read (how far
   in) and the last two notebooks written, to go on with.
 - **Settings**: Wi-Fi, Bluetooth, Sharing, Settings, Battery, What
   uses it, each in its window, and **Keys** (a command's keys).
@@ -956,6 +957,51 @@ commands, in columns over the page; any key or a tap takes it down.
 | `:z 200`, `:pages` | a PDF's zoom (100–400); its pages |
 | `:rename NAME` | as the shelf's rename |
 | `:shelf`, `:q` | All Books; close the window |
+
+## Browser
+
+Web pages, and HTML files on the Kobo, set to be read: in the reader's
+font, black on white, a screenful at a time like a book. It's for
+documentation, wikis, blogs, the news. Scripts don't run yet and a site's
+own look isn't kept, so web apps (mail, maps, videos) don't work.
+
+- Open it from a new window (the **Browser** tile) or the switcher. Its
+  start page has the pages seen last, and **Files on this Kobo**: HTML,
+  text and pictures, which need no Wi-Fi.
+- Tap the address, or press o, and type: a site (`go.dev/doc`), a file
+  (`/mnt/onboard/docs/index.html`), or words, which are looked for on
+  DuckDuckGo.
+- Tap a link to follow it. Elsewhere, the left third goes a screenful
+  back, the rest one on; a swipe across does too. A wide window shows two
+  pages side by side.
+- On the bar: back, forward, get it again (or stop), and **☰**, which
+  shows the whole page. Without it only the text shows, not the site's
+  menus round it; if something's missing, look there.
+- A **+** before a line opens what's folded there.
+- A table's rows are lines, their cells apart by a |. Pictures come a
+  moment after the text; SVGs show as their description.
+- A window's page comes back after a restart, where it was left; so does
+  a page opened from the start page.
+- The pages seen (60) are kept on the Kobo, cookies only till hellobro
+  ends. `:forget` drops both.
+
+| Key | |
+| --- | --- |
+| o, Ctrl+L | an address, or words; e: the one shown, to change |
+| Space, → ↓, PgDn, j l n | the next screenful; ← ↑ PgUp h k p the one before |
+| Home, End | the page's start, its end |
+| Tab, Shift+Tab, Enter | the next link, the one before; follow it |
+| Backspace, H, Alt+← | back; L, Alt+→ forward |
+| r, Esc | get it again; stop |
+| m | the whole page, or only its text |
+| / | look for a word on the page (`:/` the next) |
+| + − | the text bigger, smaller |
+| q | the start page |
+| : ? | a command; all of them, and the keys |
+
+`:new ADDRESS` opens another window, `:copy` copies the address, `:40%`
+goes that far in, `:size 30` sets the size. An address typed after the
+: goes there too. How it works inside: [browser.md](browser.md).
 
 ## Notebooks
 

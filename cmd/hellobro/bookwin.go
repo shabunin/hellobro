@@ -105,6 +105,7 @@ func (a *bro) setBookStyle(st bookStyle) {
 			}
 		}
 	}
+	a.webRestyle() // set in the same font
 }
 
 // bookPlace is where a book was left.

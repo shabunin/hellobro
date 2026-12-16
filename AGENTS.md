@@ -15,6 +15,9 @@ run they freeze Nickel and draw an e-ink UI through FBInk.
 - `book/`: EPUBs read and laid out for the reader (`bookwin.go`);
   `pdf/`: PDFs, through MuPDF (cgo; `build-mupdf.sh` builds it once
   into `third_party/mupdf/`, not in git; `make` does when it's missing)
+- `web/`: the browser's pages (`webwin.go`): got, kept as a live tree,
+  made `book`'s blocks; scripts' places are ready, none run yet
+  ([docs/browser.md](docs/browser.md))
 - `dict/`: StarDict dictionaries, for a word held in the reader
   (`bookdict.go`); `cmd/dictconv` makes them on the PC, of Wiktionary's
   ([docs/dictionaries.md](docs/dictionaries.md))
@@ -90,7 +93,8 @@ harness/relay.sh OUT                  # the relay, sshd playing the VPS
   pointer's small updates, as `touchmarks`. `trackpad` is a Magic
   Trackpad's fingers (`pad_swipe()`, `pad_click()`), written as the
   kernel's HID debug file has them. `typed` is letters typed along a
-  line, the cursor after them (`FAKE_SNAP_AREA=300`).
+  line, the cursor after them (`FAKE_SNAP_AREA=300`). `web` serves
+  `harness/web` to the browser itself (`WEB_PORT`, 8091).
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).

@@ -68,6 +68,7 @@ type bro struct {
 	shot    *shot            // a screenshot being taken (shot.go)
 	trio    [3]*kobo.Gesture // three fingers together: may become the workspaces' swipe
 	cal     calState         // the calendar's store and its syncing (calsync.go)
+	web     webState         // the browsers' client (webnav.go)
 }
 
 const (
@@ -217,6 +218,7 @@ func (a *bro) Tick() {
 func (a *bro) Exit() {
 	a.noteExit()
 	a.bookExit()
+	a.webExit()
 	a.wmKeep(true)
 	a.ipcExit()
 	a.termCloseAll()
@@ -478,6 +480,11 @@ func (a *bro) topSwipe(p image.Point) bool {
 		w.flipBar(a)
 		log.Printf("book: swiped down from the top: the bar %s full screen", fullBarWord(a.fullBar(w.barKind())))
 		return true
+	case *webWin:
+		a.flipFullBar("web")
+		w.place(a, w.p)
+		w.draw(a)
+		return true
 	case *noteWin:
 		if w.overview || w.settings { // its buttons are all the overview has; the settings, a page of their own
 			return false
@@ -657,6 +664,9 @@ func (a *bro) Lift(g *kobo.Gesture) {
 	if !g.Tap && !g.Pen && !a.overlay() {
 		switch w := a.windowAt(g.Start).(type) {
 		case *bookWin:
+			w.swipe(a, g.Start, g.Last)
+			return
+		case *webWin:
 			w.swipe(a, g.Start, g.Last)
 			return
 		}

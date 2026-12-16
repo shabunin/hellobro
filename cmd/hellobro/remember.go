@@ -43,6 +43,8 @@ type remembered struct {
 	NoteWidth   string               `json:"note-width,omitempty"`    // the notebooks' pen: fine, medium, bold (notepen.go)
 	NoteInk     string               `json:"note-ink,omitempty"`      // black, gray, marker
 	FullBar     map[string]bool      `json:"full-bar,omitempty"`      // the bar fullscreen, "pdf", "epub", "note", where set otherwise than by default (toolbar.go)
+	WebSeen     []webSeenPage        `json:"web-seen,omitempty"`      // the pages seen in the browser, the last first (webnav.go)
+	WebPx       int                  `json:"web-px,omitempty"`        // its text's size
 	Airplane    *radiosWere          `json:"airplane,omitempty"`      // airplane mode's on: the radios it turned off (radio.go)
 	dir         string
 }

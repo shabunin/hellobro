@@ -20,6 +20,7 @@ and written in Go.
 - **Windows** like i3: tiling, workspaces, i3's keys and IPC
 - **Terminals**: SSH to your computers, or Alpine Linux on the Kobo
 - **Books**: EPUBs and PDFs, with dictionaries
+- **Browser**: documentation, wikis and HTML files, set like a book
 - **Notebooks**: write with the pen; an AI that answers your handwriting, if you like
 - **Calendar**: events and tasks, synced over CalDAV or from Google; the agenda on the sleep screen
 - **Music**: Linux players in Alpine, to Bluetooth headphones
@@ -62,6 +63,7 @@ Everything else is in [the docs](docs/usage.md).
 
 - [Using hellobro](docs/usage.md)
 - [From afar](docs/relay.md): reaching the Kobo through a VPS
+- [The browser, inside](docs/browser.md)
 - [Developing](docs/development.md)
 - [AGENTS.md](AGENTS.md): for coding agents
 

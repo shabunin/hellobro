@@ -113,6 +113,8 @@ func winWord(w wm.Window) string {
 		return "gui:" + w.key
 	case *bookWin:
 		return "book:" + w.path
+	case *webWin:
+		return "web:" + w.addr()
 	case *noteWin:
 		return "note:" + w.nb.name
 	case *notesWin:
@@ -175,6 +177,9 @@ func (a *bro) wmRestore(s wm.Saved) (ok bool) {
 		case "book":
 			n++
 			return a.newBookWin(arg)
+		case "web":
+			n++
+			return a.newWebWin(arg)
 		case "note":
 			if a.noteWindow(arg) != nil || slices.ContainsFunc(notes, func(w *noteWin) bool { return w.nb.name == arg }) {
 				return nil
