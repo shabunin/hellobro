@@ -18,23 +18,70 @@ import (
 )
 
 // Page is a page that's open: its tree, where it came from. The window
-// lays it out aside while it takes taps, so what reads or changes the
-// tree holds mu.
+// lays it out aside while it takes taps and its scripts run, so what reads
+// or changes the tree holds mu (Lock, for package script).
 type Page struct {
 	URL *url.URL
+	// Scripting is whether its scripts run (package script). The parser wants
+	// to know: what's in a <noscript> is elements if they don't, and text if
+	// they do.
+	Scripting bool
+	// OnClick hears of a click on n before the page does what a browser
+	// would by itself; true, and it doesn't (preventDefault). A script's.
+	OnClick func(n *html.Node) (handled bool)
 
 	mu    sync.Mutex
 	doc   *html.Node
 	base  *url.URL
-	title string
+	count int                // how often the tree changed
+	ids   map[*html.Node]int // elements by number, from 1: what the window calls them
+	nodes []*html.Node
 }
 
-// scripting is whether scripts run: not yet. The parser wants to know:
-// what's in a <noscript> is elements if they don't, and text if they do.
-const scripting = false
+// Lock keeps the tree still, or lets one change it.
+func (p *Page) Lock()   { p.mu.Lock() }
+func (p *Page) Unlock() { p.mu.Unlock() }
 
-// Open makes a page of what came: HTML, text, or a picture.
-func Open(r *Response) (*Page, error) {
+// Doc is the page's tree. The caller holds Lock.
+func (p *Page) Doc() *html.Node { return p.doc }
+
+// Touch notes that the tree changed. The caller holds Lock.
+func (p *Page) Touch() { p.count++ }
+
+// Changes is how often the tree changed.
+func (p *Page) Changes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.count
+}
+
+// ID is n's number, its own as long as the page is open. The caller holds
+// Lock.
+func (p *Page) ID(n *html.Node) int { return p.id(n) }
+
+func (p *Page) id(n *html.Node) int {
+	if i, ok := p.ids[n]; ok {
+		return i
+	}
+	if p.ids == nil {
+		p.ids = map[*html.Node]int{}
+	}
+	p.nodes = append(p.nodes, n)
+	p.ids[n] = len(p.nodes)
+	return len(p.nodes)
+}
+
+// Node is the element numbered id; nil if there's none.
+func (p *Page) Node(id int) *html.Node {
+	if id < 1 || id > len(p.nodes) {
+		return nil
+	}
+	return p.nodes[id-1]
+}
+
+// Open makes a page of what came: HTML, text, or a picture. scripting says
+// its scripts are to run.
+func Open(r *Response, scripting bool) (*Page, error) {
 	t, _, err := mime.ParseMediaType(r.Type)
 	if err != nil {
 		t, _, _ = strings.Cut(r.Type, ";")
@@ -46,7 +93,7 @@ func Open(r *Response) (*Page, error) {
 		if err != nil { // an encoding there's none of: as it is
 			in = bytes.NewReader(r.Body)
 		}
-		return Parse(r.URL, in)
+		return parsePage(r.URL, in, scripting)
 	case strings.HasPrefix(t, "image/"):
 		src := stdhtml.EscapeString(r.URL.String())
 		return Parse(r.URL, strings.NewReader(`<img src="`+src+`">`))
@@ -62,20 +109,19 @@ func Open(r *Response) (*Page, error) {
 	return nil, fmt.Errorf("%s: can't show that kind of file", t)
 }
 
-// Parse reads a page's HTML, UTF-8 already.
-func Parse(u *url.URL, r io.Reader) (*Page, error) {
+// Parse reads a page's HTML, UTF-8 already, its scripts not to run.
+func Parse(u *url.URL, r io.Reader) (*Page, error) { return parsePage(u, r, false) }
+
+func parsePage(u *url.URL, r io.Reader, scripting bool) (*Page, error) {
 	doc, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(scripting))
 	if err != nil {
 		return nil, err
 	}
-	p := &Page{URL: u, doc: doc, base: u}
+	p := &Page{URL: u, Scripting: scripting, doc: doc, base: u}
 	if b := find(doc, func(n *html.Node) bool { return n.DataAtom == atom.Base && attr(n, "href") != "" }); b != nil {
 		if bu, err := u.Parse(attr(b, "href")); err == nil && (bu.Scheme == "http" || bu.Scheme == "https") {
 			p.base = bu
 		}
-	}
-	if t := find(doc, func(n *html.Node) bool { return n.DataAtom == atom.Title && n.Namespace == "" }); t != nil {
-		p.title = strings.Join(strings.Fields(textOf(t)), " ")
 	}
 	return p, nil
 }
@@ -84,8 +130,10 @@ func Parse(u *url.URL, r io.Reader) (*Page, error) {
 func (p *Page) Title() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.title != "" {
-		return p.title
+	if t := find(p.doc, func(n *html.Node) bool { return n.DataAtom == atom.Title && n.Namespace == "" }); t != nil {
+		if s := strings.Join(strings.Fields(textOf(t)), " "); s != "" {
+			return s
+		}
 	}
 	return Short(p.URL.String())
 }
@@ -131,21 +179,36 @@ func (p *Page) resolve(ref string) (*url.URL, error) {
 	return u, nil
 }
 
-// Action is what came of a tap: one of these, or none.
+// Action is what came of a tap: one of the first three, or none.
 type Action struct {
 	URL     string // go there
 	Frag    string // to this place in the page
-	Changed bool   // the page changed: make what shows of it again (Flow)
 	Say     string // it can't, and why
+	Changed bool   // the page changed: make what shows of it again (Flow)
 }
 
-// Click taps node n, one of a Flow's targets: what it's in hears of it,
-// from it out, as a browser's click event goes; the first that does
-// something with it has it. Not for a main loop: it waits for a Flow being
-// made (and for scripts, once there are any).
-func (p *Page) Click(n *html.Node) Action {
+// Click taps the element numbered id, one of a Flow's targets say: the
+// page's scripts hear of it first, then what it's in, from it out, as a
+// browser's click event goes; the first that does something with it has
+// it. Not for a main loop: it waits for a Flow being made, and for scripts.
+func (p *Page) Click(id int) Action {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	n := p.Node(id)
+	if n == nil {
+		return Action{}
+	}
+	was := p.count
+	var act Action
+	if p.OnClick == nil || !p.OnClick(n) {
+		act = p.Default(n)
+	}
+	act.Changed = p.count != was
+	return act
+}
+
+// Default is what a click on n does by itself. The caller holds Lock.
+func (p *Page) Default(n *html.Node) Action {
 	for ; n != nil; n = n.Parent {
 		switch n.DataAtom {
 		case atom.A, atom.Area:
@@ -163,7 +226,8 @@ func (p *Page) Click(n *html.Node) Action {
 				} else {
 					d.Attr = append(d.Attr, html.Attribute{Key: "open"})
 				}
-				return Action{Changed: true}
+				p.Touch()
+				return Action{}
 			}
 		}
 	}
@@ -176,7 +240,10 @@ func (p *Page) follow(href string) Action {
 	case err != nil:
 		return Action{Say: err.Error()}
 	case u.Scheme == "javascript":
-		return Action{Say: "that link is a script: they don't run yet"}
+		if p.Scripting { // a link that's only a button: its click was a script's
+			return Action{}
+		}
+		return Action{Say: "that link is a script (s: let this site's run)"}
 	case !knownScheme(u.Scheme):
 		return Action{Say: "can't open " + u.Scheme + ": links"}
 	}
@@ -243,4 +310,67 @@ func mediaSrc(n *html.Node) string {
 		return attr(s, "src")
 	}
 	return ""
+}
+
+// Anchor is the element an address's #frag is of; 0 if there's none. The
+// caller holds Lock.
+func (p *Page) Anchor(frag string) int {
+	for n := range p.doc.Descendants() {
+		if n.Type == html.ElementNode && (attr(n, "id") == frag || n.DataAtom == atom.A && attr(n, "name") == frag) {
+			return p.id(n)
+		}
+	}
+	return 0
+}
+
+// Files says if the page may have the Kobo's own: it's one of them.
+func (p *Page) Files() bool { return p.URL.Scheme == "file" || p.URL.Scheme == "about" }
+
+// Base is the address the page's own are from.
+func (p *Page) Base() *url.URL { return p.base }
+
+// Sheets and Images are the addresses of the page's style sheets and of its
+// pictures, in full, for getting them together.
+func (p *Page) Sheets() []string {
+	return p.refs(func(n *html.Node) string {
+		if n.DataAtom != atom.Link || attr(n, "media") == "print" {
+			return ""
+		}
+		for _, rel := range strings.Fields(strings.ToLower(attr(n, "rel"))) {
+			if rel == "stylesheet" {
+				return attr(n, "href")
+			}
+		}
+		return ""
+	})
+}
+
+func (p *Page) Images() []string {
+	return p.refs(func(n *html.Node) string {
+		if n.DataAtom != atom.Img || attr(n, "srcset") != "" { // which of a set is the renderer's to say
+			return ""
+		}
+		return attr(n, "src")
+	})
+}
+
+func (p *Page) refs(of func(n *html.Node) string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	seen := map[string]bool{}
+	for n := range p.doc.Descendants() {
+		if n.Type != html.ElementNode {
+			continue
+		}
+		ref := of(n)
+		if ref == "" {
+			continue
+		}
+		if u, err := p.resolve(ref); err == nil && u.Scheme != "data" && !seen[u.String()] {
+			seen[u.String()] = true
+			out = append(out, u.String())
+		}
+	}
+	return out
 }

@@ -1,0 +1,17 @@
+* { box-sizing: border-box }
+body { margin: 0; font: 16px/1.5 sans-serif; color: #222 }
+.top { position: sticky; top: 0; display: flex; gap: 20px; align-items: center; background: #223; color: #fff; padding: 10px 20px }
+.top a { color: #cdf; text-decoration: none }
+.top button { margin-left: auto; border: 0; border-radius: 6px; padding: 6px 14px }
+.page { display: flex; gap: 24px; max-width: 1100px; margin: 0 auto; padding: 20px }
+aside { flex: 0 0 180px; border-right: 1px solid #ccc }
+aside ul { list-style: none; padding: 0 } aside li { margin: 8px 0 }
+main { flex: 1; min-width: 0 }
+h1 { margin-top: 0; font-size: 34px } .lead { font-size: 19px; color: #555 }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px }
+.cards div { border: 1px solid #bbb; border-radius: 10px; padding: 12px; box-shadow: 0 2px 6px #0003 }
+.cards .dark { background: #111; color: #fff } .cards h3 { margin: 0 }
+pre { background: #eee; padding: 12px; border-radius: 6px }
+td, th { border: 1px solid #999; padding: 6px 14px } table { border-collapse: collapse }
+footer { background: #ddd; padding: 20px; text-align: center }
+@media (max-width: 600px) { .page { display: block } aside { display: none } }

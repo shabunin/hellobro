@@ -14,6 +14,13 @@ require (
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261020153306-9f2b28d4331a
 	golang.org/x/image v0.47.0
 	golang.org/x/net v0.61.0
+	recursiveai.org/go/onehtml v1.6.1
+	recursiveai.org/go/onerender v1.5.0
+)
+
+require (
+	recursiveai.org/go/onefont v1.2.0 // indirect
+	recursiveai.org/go/oneimage v1.1.0 // indirect
 )
 
 require (
@@ -34,3 +41,9 @@ require (
 	golang.org/x/sys v0.49.0
 	golang.org/x/text v0.43.0
 )
+
+replace recursiveai.org/go/onehtml => ./third_party/one/onehtml
+
+replace recursiveai.org/go/oneimage => ./third_party/one/oneimage
+
+replace recursiveai.org/go/onerender => ./third_party/one/onerender

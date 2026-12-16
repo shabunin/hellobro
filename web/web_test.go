@@ -268,7 +268,7 @@ func TestGet(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return Open(r)
+		return Open(r, false)
 	}
 	p, err := get("/go")
 	if err != nil {
@@ -308,7 +308,7 @@ func TestFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pg, err := Open(r)
+		pg, err := Open(r, false)
 		if err != nil {
 			t.Fatal(err)
 		}

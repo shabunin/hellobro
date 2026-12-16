@@ -23,7 +23,9 @@ Back to the [README](../README.md). Agents: [AGENTS.md](../AGENTS.md).
   focus, moves and resizes, i3's command language, the tree as i3's IPC
   shows it, and as kept between runs. No drawing: tested on its own.
 - `web/`: the browser's inside: pages got, their trees, what they show as
-  `book`'s blocks ([browser.md](browser.md)). No drawing.
+  `book`'s blocks ([browser.md](browser.md)). `web/look` draws a page as
+  its site has it, with `third_party/one`; `web/host` is the process the
+  pages live in.
 - `cmd/hellobro/`: the windows (`wm.go`: placing, drawing, taps and
   keys; `gui.go`: the settings' windows; `ipc.go`: i3's IPC and
   hellobro-msg), the terminal (the emulator view, SSH, the local shell),

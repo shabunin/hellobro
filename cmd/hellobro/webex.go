@@ -24,6 +24,13 @@ func (w *webWin) exCmds(a *bro) []exCmd {
 			if err != nil {
 				return err
 			}
+			if w.asSite() {
+				if !pct {
+					return errors.New("how far in: 40%")
+				}
+				w.lookPart(a, n)
+				return nil
+			}
 			if pct {
 				n = 1 + n*len(w.pages)/100
 			}
@@ -37,6 +44,15 @@ func (w *webWin) exCmds(a *bro) []exCmd {
 		{"back b", "", "the page before", func(string) error { w.back(a, -1); return nil }},
 		{"forward fw", "", "and on again", func(string) error { w.back(a, 1); return nil }},
 		{"reload r", "", "get the page again; stop getting one", func(string) error { w.reload(a); return nil }},
+		{"site look", "", "the page as its site has it, or as a book", func(string) error { w.flipSite(a); return nil }},
+		{"zoom", "percent", "its size, as its site has it: 75 to 300", func(arg string) error {
+			n, _, err := exNumber(arg)
+			if err != nil || n < webZooms[0] || n > webZooms[len(webZooms)-1] {
+				return fmt.Errorf("a zoom from %d to %d", webZooms[0], webZooms[len(webZooms)-1])
+			}
+			a.setWebZoom(n)
+			return nil
+		}},
 		{"whole menus", "", "the whole page, its menus too, or only its text", func(string) error { w.flipWhole(a); return nil }},
 		{"home", "", "the start page", func(string) error { w.get(a, webHome, webPush); return nil }},
 		{"copy", "", "copy the address", func(string) error { a.copyText(w.addr(), ""); return nil }},
@@ -51,7 +67,9 @@ func (w *webWin) exCmds(a *bro) []exCmd {
 		{"new", "address, or words", "open it in another window", func(arg string) error { a.openWeb(web.Address(arg)); return nil }},
 		{"forget", "", "forget the pages seen, and the sites' cookies", func(string) error {
 			a.mem.WebSeen = nil
-			a.web = webState{}
+			if h := a.web.host; h != nil {
+				h.Forget()
+			}
 			a.Notify("forgotten")
 			return a.mem.save()
 		}},
@@ -82,6 +100,9 @@ func (w *webWin) exDo(a *bro, line string) {
 
 // find goes to the next place with word in it ("": the word before).
 func (w *webWin) find(a *bro, word string) error {
+	if w.asSite() {
+		return w.lookFind(a, word)
+	}
 	if w.flow == nil || len(w.pages) == 0 || w.laying != nil {
 		return errors.New("no page to look in")
 	}
@@ -117,6 +138,7 @@ var webKeys = [][2]string{
 	{"Backspace  H  Alt+←", "back"},
 	{"L  Alt+→", "forward"},
 	{"r", "get it again; stop"},
+	{"v", "the page as its site has it, or as a book"},
 	{"m", "the whole page, its menus too; or not"},
 	{"/", "look for a word on the page"},
 	{"+  −", "the text bigger, smaller"},

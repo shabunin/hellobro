@@ -20,9 +20,9 @@ import (
 // Flow is what a page shows, as it was when it was made.
 type Flow struct {
 	book.Chapter
-	Nodes   []*html.Node // each block's element: the place in the page that stays, however it's shown
-	Targets []*html.Node // what can be tapped: a span's or a picture's Link is "t" and its place here
-	Pics    []Pic        // its pictures, in order, each once
+	Nodes   []int // each block's element (Page.ID): the place in the page that stays, however it's shown
+	Targets []int // what can be tapped: a span's or a picture's Link is "t" and its place here
+	Pics    []Pic // its pictures, in order, each once
 }
 
 // Pic is a picture: its whole address, which is its block's Src, and its
@@ -32,12 +32,12 @@ type Pic struct {
 	W, H int
 }
 
-// Target is the node link, an Item's, stands for.
-func (f *Flow) Target(link string) *html.Node {
+// Target is the element link, an Item's, stands for; 0 if none.
+func (f *Flow) Target(link string) int {
 	if i, err := strconv.Atoi(strings.TrimPrefix(link, "t")); err == nil && i >= 0 && i < len(f.Targets) {
 		return f.Targets[i]
 	}
-	return nil
+	return 0
 }
 
 // Find is the next place after at with text in it, in any case, round
@@ -654,7 +654,7 @@ func (w *flower) picSrc(n *html.Node) *url.URL {
 }
 
 func (w *flower) target(n *html.Node) string {
-	w.f.Targets = append(w.f.Targets, n)
+	w.f.Targets = append(w.f.Targets, w.p.id(n))
 	return "t" + strconv.Itoa(len(w.f.Targets)-1)
 }
 
@@ -786,5 +786,5 @@ func (w *flower) add(b book.Block, n *html.Node) {
 	w.flush() // what a picture or a rule comes after
 	b.Above, w.gap = w.gap, 0
 	w.f.Blocks = append(w.f.Blocks, b)
-	w.f.Nodes = append(w.f.Nodes, n)
+	w.f.Nodes = append(w.f.Nodes, w.p.id(n))
 }

@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"image"
-	"image/color"
-	"image/png"
 	"net/url"
 	"strings"
 	"testing"
@@ -13,6 +10,7 @@ import (
 	"hellobro/book"
 	"hellobro/kobo"
 	"hellobro/web"
+	"hellobro/web/host"
 )
 
 func TestPicSize(t *testing.T) {
@@ -31,35 +29,6 @@ func TestPicSize(t *testing.T) {
 	}
 }
 
-// What's see-through in a picture is the paper, not black; a big one is
-// kept no bigger than the screen; a huge one isn't read.
-func TestWebDecode(t *testing.T) {
-	enc := func(w, h int) []byte {
-		m := image.NewNRGBA(image.Rect(0, 0, w, h))
-		for x := range w / 2 {
-			for y := range h {
-				m.Set(x, y, color.Black)
-			}
-		}
-		var b bytes.Buffer
-		png.Encode(&b, m)
-		return b.Bytes()
-	}
-	g, size, err := webDecode(enc(40, 20))
-	if err != nil || size != image.Pt(40, 20) || g.GrayAt(5, 10).Y != 0 || g.GrayAt(35, 10).Y != 255 {
-		t.Errorf("see-through: %v %v", size, err)
-	}
-	g, size, err = webDecode(enc(3744, 100))
-	if err != nil || size != image.Pt(3744, 100) || g.Rect.Size() != image.Pt(1872, 50) {
-		t.Errorf("big: %v, %v", size, err)
-	}
-	huge := enc(8, 8)
-	copy(huge[16:], []byte{0, 1, 0, 0, 0, 1, 0, 0}) // it says 65536×65536
-	if _, _, err := webDecode(huge); err == nil {
-		t.Error("a huge one read")
-	}
-}
-
 // The place stays at its element when the page changes over it.
 func TestWebPlace(t *testing.T) {
 	u, _ := url.Parse("https://x.org/")
@@ -67,7 +36,7 @@ func TestWebPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &webStop{page: pg, frag: "b"}
+	s := &webStop{page: 1, frag: "b"}
 	w := &webWin{stops: []*webStop{s}}
 	lay := func() {
 		w.flow = pg.Flow(false)
@@ -120,7 +89,7 @@ func TestWebRemember(t *testing.T) {
 	again := a.mem.WebSeen[5].URL
 	a.webRemember(&webStop{addr: again})
 	a.webRemember(&webStop{addr: webHome})
-	if n := len(a.mem.WebSeen); n != webSeenMax || a.mem.WebSeen[0].URL != again || a.webLeftAt(again) != 7 {
+	if n := len(a.mem.WebSeen); n != webSeenMax || a.mem.WebSeen[0].URL != again || leftAt(a, again) != 7 {
 		t.Errorf("%d seen, first %+v", n, a.mem.WebSeen[0])
 	}
 }
@@ -157,5 +126,26 @@ func TestWebWord(t *testing.T) {
 	const addr = "https://x.org/20px/a:b#c"
 	if got := winWord(&webWin{later: addr}); got != "web:"+addr {
 		t.Errorf("%q", got)
+	}
+}
+
+func leftAt(a *bro, addr string) int { b, _ := a.webLeftAt(addr); return b }
+
+// What's tapped is the link the finger's on, before one nearer by its
+// middle; a small one has some room round it.
+func TestSpotNear(t *testing.T) {
+	v := &host.View{Spots: []host.Spot{
+		{ID: 1, At: []image.Rectangle{image.Rect(0, 0, 400, 60)}},
+		{ID: 2, At: []image.Rectangle{image.Rect(100, 64, 110, 80)}},
+	}}
+	for _, c := range []struct {
+		p    image.Point
+		want int
+	}{
+		{image.Pt(105, 57), 1}, {image.Pt(105, 70), 2}, {image.Pt(118, 72), 2}, {image.Pt(130, 72), 0}, {image.Pt(390, 5), 1},
+	} {
+		if got := spotNear(v, c.p); got != c.want {
+			t.Errorf("at %v: %d, want %d", c.p, got, c.want)
+		}
 	}
 }

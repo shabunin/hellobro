@@ -7,7 +7,7 @@ all: $(APPS)
 
 # What every app is made of: the kobo package, and FBInk.
 KOBO_SRC = $(wildcard kobo/*.go) go.mod go.sum
-hellobro: $(wildcard cmd/hellobro/*.go ink/*.go ink/*/*.go book/*.go pdf/*.go dict/*.go wm/*.go web/*.go hand/*.go hand/fonts/* ai/*.go md/*.go tex/*.go mermaid/*.go third_party/fonts/*/*) third_party/mupdf/libmupdf.a
+hellobro: $(wildcard cmd/hellobro/*.go ink/*.go ink/*/*.go book/*.go pdf/*.go dict/*.go wm/*.go web/*.go web/*/*.go $(wildcard third_party/one/*/*.go) hand/*.go hand/fonts/* ai/*.go md/*.go tex/*.go mermaid/*.go third_party/fonts/*/*) third_party/mupdf/libmupdf.a
 brotools: $(wildcard cmd/brotools/*.go)
 gallery: $(wildcard cmd/gallery/*.go ink/*.go ink/*/*.go)
 
@@ -15,12 +15,13 @@ gallery: $(wildcard cmd/gallery/*.go ink/*.go ink/*/*.go)
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)-$(shell date +%m%d.%H%M)
 
 # cgo + FBInk need an ARM C toolchain, so the build runs in a container (tools/Containerfile).
-$(APPS): $(KOBO_SRC) $(wildcard share/*.go radio/*.go audio/*.go) third_party/fbink/libfbink.a .cross-image
+# gotext.ld: Go's code is over 16 MB, which ld gets wrong in its own order.
+$(APPS): $(KOBO_SRC) $(wildcard share/*.go radio/*.go audio/*.go) third_party/fbink/libfbink.a tools/gotext.ld .cross-image
 	podman run --rm --security-opt label=disable -v $(CURDIR):/src -w /src \
 		-v $(shell go env GOMODCACHE):/go/pkg/mod -v hellobro-gocache:/root/.cache/go-build \
 		-e GOOS=linux -e GOARCH=arm -e GOARM=7 -e CGO_ENABLED=1 -e CC=arm-linux-gnueabihf-gcc -e GOFLAGS=-mod=mod \
 		$(CROSS) go build -trimpath -tags netgo,osusergo \
-		-ldflags='-s -w -X main.version=$(VERSION) -linkmode external -extldflags "-static"' -o $@ ./cmd/$@
+		-ldflags='-s -w -X main.version=$(VERSION) -linkmode external -extldflags "-static -Wl,-T,/src/tools/gotext.ld"' -o $@ ./cmd/$@
 
 # Without cgo: no linked-in FBInk, every update runs bin/fbink (slow, but no container needed).
 %-nocgo: $(KOBO_SRC) $(wildcard cmd/*/*.go)

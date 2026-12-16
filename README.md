@@ -20,7 +20,8 @@ and written in Go.
 - **Windows** like i3: tiling, workspaces, i3's keys and IPC
 - **Terminals**: SSH to your computers, or Alpine Linux on the Kobo
 - **Books**: EPUBs and PDFs, with dictionaries
-- **Browser**: documentation, wikis and HTML files, set like a book
+- **Browser**: documentation, wikis and HTML files, set like a book, or
+  as their sites have them
 - **Notebooks**: write with the pen; an AI that answers your handwriting, if you like
 - **Calendar**: events and tasks, synced over CalDAV or from Google; the agenda on the sleep screen
 - **Music**: Linux players in Alpine, to Bluetooth headphones

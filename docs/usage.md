@@ -962,8 +962,9 @@ commands, in columns over the page; any key or a tap takes it down.
 
 Web pages, and HTML files on the Kobo, set to be read: in the reader's
 font, black on white, a screenful at a time like a book. It's for
-documentation, wikis, blogs, the news. Scripts don't run yet and a site's
-own look isn't kept, so web apps (mail, maps, videos) don't work.
+documentation, wikis, blogs, the news. Or, with **v**, as the site has
+it: its columns, menus and colours, in grays. Scripts don't run yet, so
+web apps (mail, maps, videos) don't work.
 
 - Open it from a new window (the **Browser** tile) or the switcher. Its
   start page has the pages seen last, and **Files on this Kobo**: HTML,
@@ -977,6 +978,11 @@ own look isn't kept, so web apps (mail, maps, videos) don't work.
 - On the bar: back, forward, get it again (or stop), and **☰**, which
   shows the whole page. Without it only the text shows, not the site's
   menus round it; if something's missing, look there.
+- The button after it (or v) shows pages **as their sites have them**, and
+  back as a book, at the same place. It takes the Kobo a few seconds a
+  page, more for a heavy one; the next screenful is drawn ahead. Links
+  and taps work as in a book; + and − are its zoom then. Pages open the
+  way the last was shown.
 - A **+** before a line opens what's folded there.
 - A table's rows are lines, their cells apart by a |. Pictures come a
   moment after the text; SVGs show as their description.
@@ -993,6 +999,7 @@ own look isn't kept, so web apps (mail, maps, videos) don't work.
 | Tab, Shift+Tab, Enter | the next link, the one before; follow it |
 | Backspace, H, Alt+← | back; L, Alt+→ forward |
 | r, Esc | get it again; stop |
+| v | as the site has it, or as a book |
 | m | the whole page, or only its text |
 | / | look for a word on the page (`:/` the next) |
 | + − | the text bigger, smaller |
@@ -1000,7 +1007,8 @@ own look isn't kept, so web apps (mail, maps, videos) don't work.
 | : ? | a command; all of them, and the keys |
 
 `:new ADDRESS` opens another window, `:copy` copies the address, `:40%`
-goes that far in, `:size 30` sets the size. An address typed after the
+goes that far in, `:size 30` sets the size, `:zoom 200` the zoom of pages
+as their sites have them (75 to 300). An address typed after the
 : goes there too. How it works inside: [browser.md](browser.md).
 
 ## Notebooks

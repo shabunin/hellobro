@@ -4,13 +4,15 @@ package main
 // time, set as books are (package book lays them out, in the reader's
 // fonts). What a page is and shows is package web's; here it's drawn,
 // turned and tapped. Getting pages and their pictures, and the way back,
-// are webnav.go's, its ":" commands webex.go's.
+// are webnav.go's, its ":" commands webex.go's. The page as its site means
+// it to look is weblook.go's.
 //
-// Making what shows of a page, laying it out and tapping it are all done
-// aside: a long page takes the Kobo a while, and a page's scripts, once
-// they run, may take as long as they like.
+// The pages themselves live in a process of their own (webhost.go), and
+// what's asked of them is asked aside: a long page takes the Kobo a while,
+// and a page's scripts may take as long as they like.
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"log"
@@ -23,9 +25,13 @@ import (
 	"hellobro/book"
 	"hellobro/kobo"
 	"hellobro/web"
+	"hellobro/web/host"
 )
 
-const webPxDefault = 30 // a little smaller than a book's: code's lines are long
+const (
+	webPxDefault = 30      // a little smaller than a book's: code's lines are long
+	webFar       = 1 << 20 // turns enough for any page
+)
 
 type webWin struct {
 	p    kobo.Panel
@@ -41,6 +47,10 @@ type webWin struct {
 	begun  bool       // it's being got
 	err    string     // what went wrong, with no page to show
 	failed string     // the address that did
+
+	open map[int]bool // its pages in the process
+	site bool         // pages are shown as their sites have them
+	look webLook
 
 	flow   *web.Flow // the page's, laid out in pages
 	pages  []book.Page
@@ -60,8 +70,8 @@ type webWin struct {
 
 // webLaid is all that a page's layout depends on.
 type webLaid struct {
-	page    *web.Page
-	changes int // the page's, its stop's count
+	page    int // its number
+	changes int // its stop's count of them
 	whole   bool
 	sizes   int // how many pictures' sizes are known
 	w, h    int
@@ -85,7 +95,7 @@ func (a *bro) newWebWin(addr string) *webWin {
 	if addr == "" {
 		addr = webHome
 	}
-	return &webWin{later: addr}
+	return &webWin{later: addr, site: a.mem.WebSite}
 }
 
 func (a *bro) webPx() int {
@@ -139,6 +149,12 @@ func (w *webWin) panel(a *bro) kobo.Panel {
 func (w *webWin) drawTitle(a *bro) { a.DrawPanelTitle(w.panel(a), w.status()) }
 
 func (w *webWin) status() string {
+	if v := w.look.view; w.asSite() {
+		if v == nil || v.Height <= v.H {
+			return ""
+		}
+		return fmt.Sprintf("%d%%", min(100, (v.Y+v.H)*100/v.Height))
+	}
 	if len(w.pages) < 2 {
 		return ""
 	}
@@ -147,7 +163,7 @@ func (w *webWin) status() string {
 
 func (w *webWin) layout(a *bro) {
 	s := w.stop()
-	if s == nil || s.page == nil || w.area.Empty() {
+	if s == nil || s.page == 0 || w.area.Empty() {
 		return
 	}
 	laid := webLaid{page: s.page, changes: s.changes, whole: s.whole, w: w.area.Dx(), h: w.area.Dy(), st: a.webStyle()}
@@ -165,12 +181,18 @@ func (w *webWin) layout(a *bro) {
 		flow = nil
 	}
 	set, faces := laid.st.settings(image.Pt(laid.w, laid.h), ""), a.bookFaces().clone()
+	h := a.webHost()
 	go func() {
 		t := time.Now()
 		var pages []book.Page
-		err := webSafe(func() error {
+		err := webSafe(func() (err error) {
+			if flow == nil && h == nil {
+				return errNoHost
+			}
 			if flow == nil {
-				flow = laid.page.Flow(laid.whole)
+				if flow, err = h.Flow(context.Background(), laid.page, laid.whole); err != nil {
+					return err
+				}
 			}
 			said := map[string]image.Point{}
 			for _, p := range flow.Pics {
@@ -205,6 +227,9 @@ func (w *webWin) laidOut(a *bro, laid webLaid, flow *web.Flow, pages []book.Page
 		return
 	}
 	w.laying = nil
+	if err == host.ErrGone { // webGone says it
+		return
+	}
 	if err != nil {
 		log.Printf("web: %v", err)
 		a.Notify("can't lay the page out: " + err.Error())
@@ -229,15 +254,21 @@ func (w *webWin) findPlace() {
 		if b, ok := w.flow.IDs[s.frag]; ok {
 			s.pos, s.node = book.Pos{Block: b}, nil
 		}
+		s.part = 0
 		s.frag = ""
 	}
-	if s.node != nil {
-		if i := slices.Index(w.flow.Nodes, s.node); i >= 0 {
-			if s.pos.Block < len(w.flow.Nodes) && w.flow.Nodes[s.pos.Block] == s.node {
-				i = s.pos.Block // of several blocks of it, the same one
-			}
-			s.pos.Block = i
+	for _, n := range s.node {
+		i := slices.Index(w.flow.Nodes, n)
+		if i < 0 {
+			continue
 		}
+		if s.pos.Block < len(w.flow.Nodes) && w.flow.Nodes[s.pos.Block] == n {
+			i = s.pos.Block // of several blocks of it, the same one
+		}
+		if i != s.pos.Block {
+			s.pos = book.Pos{Block: i}
+		}
+		break
 	}
 	w.goTo(s.pos)
 }
@@ -251,7 +282,7 @@ func (w *webWin) goTo(pos book.Pos) {
 	s := w.stop()
 	s.pos, s.node = pos, nil
 	if pos.Block >= 0 && pos.Block < len(w.flow.Nodes) {
-		s.node = w.flow.Nodes[pos.Block]
+		s.node = []int{w.flow.Nodes[pos.Block]}
 	}
 }
 
@@ -278,6 +309,10 @@ func (w *webWin) draw(a *bro) {
 		return
 	}
 	s := w.stop()
+	if s != nil && s.page != 0 && w.asSite() {
+		w.drawSite(a)
+		return
+	}
 	w.layout(a)
 	if w.laying != nil && w.shown { // the page shown stays till the next is laid out
 		w.drawBar(a)
@@ -296,9 +331,11 @@ func (w *webWin) draw(a *bro) {
 	}
 	w.drawBar(a)
 	switch {
-	case s == nil || s.page == nil:
+	case s == nil || s.page == 0:
 		if w.load != nil || w.later != "" {
-			note("getting "+web.Short(w.addr())+"…", kobo.Mid)
+			if w.addr() != webHome { // ours is there in no time
+				note("getting "+web.Short(w.addr())+"…", kobo.Mid)
+			}
 		} else if w.err != "" {
 			note(w.err, kobo.Dark)
 			a.C.Text(a.F.Small, image.Rect(w.area.Min.X, w.area.Min.Y+48, w.area.Max.X, w.area.Min.Y+88), "r: again · o: another address", kobo.Mid, kobo.AlignLeft)
@@ -306,7 +343,7 @@ func (w *webWin) draw(a *bro) {
 	case w.laying != nil:
 		note("laying out…", kobo.Mid)
 	case len(w.pages) == 0 || len(w.pages) == 1 && len(w.pages[0].Items) == 0:
-		note("nothing to read on this page: it may be made by its scripts, which don't run yet", kobo.Mid)
+		note("nothing to read on this page (v: as the site has it)", kobo.Mid)
 		w.shown = true
 	default:
 		for _, pg := range w.seen() {
@@ -368,11 +405,20 @@ func (p *webPic) scaled(size image.Point) *image.Gray {
 // --- the bar ---
 
 func (w *webWin) barTools() (tools []barBtn, drops []string) {
-	return []barBtn{{id: "back"}, {id: "forward"}, {id: "reload"}, {id: "whole"}}, []string{"whole", "forward", "reload"}
+	return []barBtn{{id: "back"}, {id: "forward"}, {id: "reload"}, {id: "whole"}, {id: "site"}}, []string{"whole", "forward", "reload", "site"}
 }
 
 func (w *webWin) counter() string {
 	n := len(w.pages)
+	if v := w.look.view; w.asSite() {
+		switch {
+		case v == nil || w.look.doing != nil:
+			return "…"
+		case v.Height <= v.H:
+			return "all of it"
+		}
+		return fmt.Sprintf("%d%%", min(100, (v.Y+v.H)*100/v.Height))
+	}
 	switch {
 	case n == 0 || w.laying != nil:
 		return "…"
@@ -404,9 +450,9 @@ func (w *webWin) barItems(a *bro) []barItem {
 	var items []barItem
 	s := w.stop()
 	for _, b := range w.btns {
-		on := b.id == "whole" && s != nil && s.whole
+		on := b.id == "whole" && s != nil && s.whole && !w.asSite() || b.id == "site" && w.site
 		off := b.id == "back" && w.at == 0 || b.id == "forward" && w.at+1 >= len(w.stops) ||
-			b.id == "prev" && w.page == 0 || b.id == "next" && w.atEnd()
+			b.id == "prev" && w.atStart() || b.id == "next" && w.atEnd() || b.id == "whole" && w.asSite()
 		items = append(items, barItem{id: b.id, r: b.r, paint: func(c kobo.Canvas, r image.Rectangle) {
 			b.r = r
 			drawBarBtn(c, a, b, on, off, func(c kobo.Canvas, r image.Rectangle, ink, bg uint8) bool {
@@ -420,6 +466,11 @@ func (w *webWin) barItems(a *bro) []barItem {
 					for k := -1; k <= 1; k++ {
 						c.Fill(image.Rect(m.X-h, m.Y+k*h*2/3-1, m.X+h, m.Y+k*h*2/3+2), ink)
 					}
+				case "site": // a page with its site's bar and columns
+					box := image.Rect(m.X-h-h/4, m.Y-h, m.X+h+h/4, m.Y+h)
+					c.Frame(box, 2, ink)
+					c.Fill(image.Rect(box.Min.X, box.Min.Y, box.Max.X, box.Min.Y+h/2), ink)
+					c.Fill(image.Rect(box.Min.X+box.Dx()/3, box.Min.Y, box.Min.X+box.Dx()/3+2, box.Max.Y), ink)
 				case "reload":
 					if w.load != nil { // stop: ×
 						c.Line(image.Pt(m.X-h, m.Y-h), image.Pt(m.X+h, m.Y+h), 1, ink, r)
@@ -474,6 +525,8 @@ func (w *webWin) barPress(a *bro, id string) {
 		w.reload(a)
 	case "whole":
 		w.flipWhole(a)
+	case "site":
+		w.flipSite(a)
 	case "address":
 		w.exOpen(a, "open ")
 	case "prev":
@@ -486,7 +539,7 @@ func (w *webWin) barPress(a *bro, id string) {
 // flipWhole shows the page with its menus, or only its text.
 func (w *webWin) flipWhole(a *bro) {
 	s := w.stop()
-	if s == nil || s.page == nil {
+	if s == nil || s.page == 0 || w.asSite() {
 		return
 	}
 	s.whole = !s.whole
@@ -503,10 +556,26 @@ func (w *webWin) step() int {
 	return 1
 }
 
-func (w *webWin) atEnd() bool { return w.page+w.step() >= len(w.pages) }
+func (w *webWin) atEnd() bool {
+	if v := w.look.view; w.asSite() {
+		return v == nil || v.Y+v.H >= v.Height
+	}
+	return w.page+w.step() >= len(w.pages)
+}
+
+func (w *webWin) atStart() bool {
+	if v := w.look.view; w.asSite() {
+		return v == nil || v.Y == 0
+	}
+	return w.page == 0
+}
 
 // turn goes d screenfuls on, or back.
 func (w *webWin) turn(a *bro, d int) {
+	if w.asSite() {
+		w.lookTurn(a, d)
+		return
+	}
 	if w.flow == nil || w.laying != nil || len(w.pages) == 0 {
 		return
 	}
@@ -539,8 +608,7 @@ func (w *webWin) linkAt(p image.Point) string {
 // while.
 func (w *webWin) follow(a *bro, link string) {
 	n := w.flow.Target(link)
-	s := w.stop()
-	if n == nil || s == nil {
+	if n == 0 || w.stop() == nil {
 		return
 	}
 	for _, pg := range w.seen() {
@@ -552,15 +620,29 @@ func (w *webWin) follow(a *bro, link string) {
 			}
 		}
 	}
+	w.click(a, n, nil)
+}
+
+// click taps element n of the page shown, and does what came of it; nothing
+// is what none, if it isn't nil, is for.
+func (w *webWin) click(a *bro, n int, none func()) {
+	s, h := w.stop(), a.webHost()
+	if h == nil {
+		return
+	}
 	page := s.page
 	go func() {
-		var act web.Action
-		err := webSafe(func() error { act = page.Click(n); return nil })
+		act, err := h.Click(context.Background(), page, n)
 		a.Do(func() {
 			if w.gone || w.stop() != s || s.page != page { // gone elsewhere meanwhile
 				return
 			}
+			if act.Changed {
+				s.changes++
+			}
 			switch {
+			case err == host.ErrGone:
+				return
 			case err != nil:
 				a.Notify(err.Error())
 			case act.URL != "":
@@ -569,11 +651,13 @@ func (w *webWin) follow(a *bro, link string) {
 			case act.Frag != "":
 				w.toFrag(a, act.Frag)
 				return
-			case act.Changed:
-				s.changes++
 			case act.Say != "":
 				a.Notify(act.Say)
+			case none != nil && !act.Changed:
+				none()
+				return
 			}
+			w.shown = w.shown && !w.asSite() // a link's still shown pressed
 			if a.shows(w) {
 				w.draw(a)
 			}
@@ -593,6 +677,10 @@ func invertGray(g *image.Gray, r image.Rectangle) {
 
 // tabLink goes d links on from the one in focus, on the pages shown.
 func (w *webWin) tabLink(a *bro, d int) {
+	if w.asSite() {
+		w.lookTab(a, d)
+		return
+	}
 	if w.laying != nil {
 		return
 	}
@@ -648,6 +736,7 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 			w.exDo(a, e.text)
 		}
 		if !w.gone && !a.overlay() {
+			w.shown = w.shown && !w.asSite() // the line was over it
 			w.draw(a)
 		}
 		return true
@@ -666,14 +755,18 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 	case code == kobo.KeyTab:
 		w.tabLink(a, map[bool]int{false: 1, true: -1}[m.shift])
 	case code == kobo.KeyEnter:
-		if w.focus != "" && w.laying == nil {
+		if w.asSite() {
+			if w.look.spot != 0 && w.look.view != nil && w.look.doing == nil {
+				w.lookPress(a, w.look.spot)
+			}
+		} else if w.focus != "" && w.laying == nil {
 			w.follow(a, w.focus)
 		}
 	case code == kobo.KeyEsc:
 		if w.load != nil {
 			w.stopLoading(a)
-		} else if w.focus != "" {
-			w.focus = ""
+		} else if w.focus != "" || w.look.spot != 0 {
+			w.focus, w.look.spot, w.shown = "", 0, false
 			w.draw(a)
 		}
 	case code == kobo.KeyBackspace || ch == "H":
@@ -684,6 +777,8 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 		w.reload(a)
 	case ch == "m":
 		w.flipWhole(a)
+	case ch == "v":
+		w.flipSite(a)
 	case ch == "q":
 		w.get(a, webHome, webPush)
 	case code == kobo.KeySpace || code == 106 || code == 109 || code == 108 || ch == "j" || ch == "l" || ch == "n":
@@ -691,13 +786,21 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 	case code == 105 || code == 104 || code == 103 || ch == "k" || ch == "h" || ch == "p":
 		w.turn(a, -1)
 	case code == 102: // Home
-		w.turn(a, -len(w.pages))
+		w.turn(a, -webFar)
 	case code == 107: // End
-		w.turn(a, len(w.pages))
+		w.turn(a, webFar)
 	case ch == "+" || ch == "=":
-		a.setWebPx(a.webPx() + bookPxStep)
+		if w.asSite() {
+			a.setWebZoom(a.zoomStep(1))
+		} else {
+			a.setWebPx(a.webPx() + bookPxStep)
+		}
 	case ch == "-":
-		a.setWebPx(a.webPx() - bookPxStep)
+		if w.asSite() {
+			a.setWebZoom(a.zoomStep(-1))
+		} else {
+			a.setWebPx(a.webPx() - bookPxStep)
+		}
 	default:
 		return false
 	}
@@ -733,10 +836,15 @@ func (w *webWin) tap(a *bro, p image.Point) {
 	if w.ex != nil { // elsewhere: the line's left
 		w.ex = nil
 		a.vkAsk(false)
+		w.shown = w.shown && !w.asSite()
 		w.draw(a)
 		return
 	}
 	if p.In(w.bar) { // its buttons are ink's
+		return
+	}
+	if w.asSite() {
+		w.lookTap(a, p)
 		return
 	}
 	link := ""
@@ -781,6 +889,10 @@ func (w *webWin) closing(a *bro) {
 	if s := w.stop(); s != nil {
 		s.leave()
 	}
+	w.lookStop()
+	w.load, w.stops = nil, nil
+	w.tidy(a)
+	a.webIdle()
 	w.place(a, kobo.Panel{})
 }
 

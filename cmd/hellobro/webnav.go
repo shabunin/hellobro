@@ -4,74 +4,54 @@ package main
 // start page, the pictures.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"html"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"log"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
-	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
-	xhtml "golang.org/x/net/html"
-
 	"hellobro/book"
 	"hellobro/web"
+	"hellobro/web/host"
 )
 
 const (
 	webHome     = "about:home"
-	webPush     = -1 // get's: a new stop after the one shown
-	webHopsMax  = 5  // a page that sends you on, how often
-	webKeepOpen = 4  // the pages this many stops away stay open, to go back to at once
-	webPicsMax  = 60 // a page's pictures of unknown size, got at once; the others when they're near
-	webPicSide  = 1872
-	webPicArea  = 16 << 20                // a picture's pixels, at most
+	webPush     = -1                      // get's: a new stop after the one shown
+	webHopsMax  = 5                       // a page that sends you on, how often
+	webKeepOpen = 4                       // the pages this many stops away stay open, to go back to at once
+	webPicsMax  = 60                      // a page's pictures of unknown size, got at once; the others when they're near
 	webPicMem   = 32 << 20                // a page's pictures', together
 	webSettle   = 1200 * time.Millisecond // pictures that come are shown this often
 	webSeenMax  = 60                      // the pages remembered for the start page
 )
 
-// webState is what the browsers share.
-type webState struct {
-	client *web.Client
-	pics   chan struct{} // a place for each picture being got
-	decode chan struct{} // and one, for one being read: a big one takes a lot of memory
-}
-
-func (a *bro) webClient() *web.Client {
-	if a.web.client == nil {
-		a.web = webState{web.NewClient(), make(chan struct{}, 3), make(chan struct{}, 1)}
-	}
-	return a.web.client
-}
-
 // webSeenPage is a page that was seen, for the start page, in
 // hellobro.json.
 type webSeenPage struct {
-	URL   string `json:"url"`
-	Title string `json:"title,omitempty"`
-	At    int64  `json:"at"`              // when, Unix seconds
-	Block int    `json:"block,omitempty"` // where it was left
+	URL   string  `json:"url"`
+	Title string  `json:"title,omitempty"`
+	At    int64   `json:"at"`              // when, Unix seconds
+	Block int     `json:"block,omitempty"` // where it was left,
+	Part  float64 `json:"part,omitempty"`  // and as its site has it: how far in
 }
 
 // webStop is a page on the way back or forward.
 type webStop struct {
 	addr, title string
-	page        *web.Page // nil: to be got again
+	page        int // in the pages' process; 0: to be got again
+	scripts     int // how many of its scripts run
 	whole       bool
-	changes     int         // how often its tree changed
-	pos         book.Pos    // the place in it,
-	node        *xhtml.Node // and the element there, which a change leaves where it is
-	frag        string      // an anchor to go to, once it's laid out
+	changes     int      // how often its tree changed
+	pos         book.Pos // the place in it,
+	node        []int    // and the element there, which a change leaves where it is, with what it's in, from it out
+	part        float64  // or how far in, as its site has it
+	frag        string   // an anchor to go to, once it's laid out
 	pics        map[string]*webPic
 	ctx         context.Context // its pictures': done when it's left
 	cancel      func()
@@ -87,6 +67,7 @@ type webPic struct {
 
 type webLoad struct {
 	addr   string
+	page   int
 	cancel func()
 }
 
@@ -143,43 +124,33 @@ func (w *webWin) getFrom(a *bro, addr string, at, hops int) {
 		w.load = nil
 	}
 	w.err, w.failed = "", ""
-	if addr == webHome {
-		u, _ := url.Parse(webHome)
-		pg, err := web.Parse(u, strings.NewReader(a.webHomeHTML()))
-		w.load = &webLoad{addr: addr, cancel: func() {}}
-		w.got(a, w.load, pg, at, hops, err)
+	h := a.webHost()
+	if h == nil {
+		w.err, w.failed = errNoHost.Error(), addr
+		if a.shows(w) {
+			w.draw(a)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	load := &webLoad{addr, cancel}
+	load := &webLoad{addr: addr, cancel: cancel, page: w.newPage(a)}
 	w.load = load
-	from := ""
+	args := host.OpenArgs{ID: load.page, Addr: addr}
 	if s := w.stop(); s != nil {
-		from = s.addr
+		args.From = s.addr
 	}
-	client := a.webClient()
-	log.Print("web: getting a page") // not which: the log's copied about
+	if addr == webHome {
+		args.HTML = a.webHomeHTML()
+	} else {
+		log.Print("web: getting a page") // not which: the log's copied about
+	}
 	go func() {
 		defer cancel()
-		t := time.Now()
-		var pg *web.Page
-		err := webSafe(func() error {
-			u, err := url.Parse(addr)
-			if err != nil {
-				return err
-			}
-			r, err := client.Get(ctx, u, from)
-			if err != nil {
-				return err
-			}
-			log.Printf("web: %d KB in %v", len(r.Body)>>10, time.Since(t).Round(time.Millisecond))
-			if r.URL.Fragment == "" { // sent on: the place asked for holds
-				r.URL.Fragment = u.Fragment
-			}
-			pg, err = web.Open(r)
-			return err
-		})
-		a.Do(func() { w.got(a, load, pg, at, hops, err) })
+		o, err := h.Open(ctx, args)
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = errors.New("it doesn't answer")
+		}
+		a.Do(func() { w.got(a, load, o, at, hops, err) })
 	}()
 	if a.shows(w) { // the bar says so
 		w.draw(a)
@@ -187,16 +158,17 @@ func (w *webWin) getFrom(a *bro, addr string, at, hops int) {
 }
 
 // got takes the page that came.
-func (w *webWin) got(a *bro, load *webLoad, pg *web.Page, at, hops int, err error) {
+func (w *webWin) got(a *bro, load *webLoad, pg host.Opened, at, hops int, err error) {
 	if w.gone || w.load != load {
 		return
 	}
 	w.load = nil
+	defer w.tidy(a)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			log.Printf("web: %v", err)
 			w.failed = load.addr
-			if s := w.stop(); s != nil && s.page != nil {
+			if s := w.stop(); s != nil && s.page != 0 {
 				a.Notify(web.Short(load.addr) + ": " + err.Error())
 			} else {
 				w.err = err.Error()
@@ -208,11 +180,14 @@ func (w *webWin) got(a *bro, load *webLoad, pg *web.Page, at, hops int, err erro
 		}
 		return
 	}
-	if to := pg.Refresh(); to != "" && hops < webHopsMax {
+	if to := pg.Refresh; to != "" && hops < webHopsMax {
 		w.getFrom(a, to, at, hops+1)
 		return
 	}
-	s := &webStop{addr: pg.URL.String(), title: pg.Title(), page: pg, frag: pg.URL.Fragment}
+	s := &webStop{addr: pg.Addr, title: pg.Title, page: load.page, scripts: pg.Scripts}
+	if u, err := url.Parse(pg.Addr); err == nil {
+		s.frag = u.Fragment
+	}
 	if load.addr == webHome {
 		s.title = "Browser"
 	}
@@ -223,14 +198,14 @@ func (w *webWin) got(a *bro, load *webLoad, pg *web.Page, at, hops int, err erro
 	}
 	if at >= 0 && at < len(w.stops) { // again, or back to one let go: as it was left
 		was := w.stops[at]
-		s.whole, s.pos = was.whole, was.pos
-		if s.pos != (book.Pos{}) {
+		s.whole, s.pos, s.part = was.whole, was.pos, was.part
+		if s.pos != (book.Pos{}) || s.part > 0 {
 			s.frag = ""
 		}
 		w.stops[at], w.at = s, at
 	} else {
 		if s.frag == "" && (old == nil || old.addr == webHome) { // taken up again: where it was left
-			s.pos.Block = a.webLeftAt(s.addr)
+			s.pos.Block, s.part = a.webLeftAt(s.addr)
 		}
 		if old != nil {
 			w.stops = w.stops[:w.at+1]
@@ -246,12 +221,12 @@ func (w *webWin) got(a *bro, load *webLoad, pg *web.Page, at, hops int, err erro
 func (w *webWin) show(a *bro) {
 	for i, s := range w.stops { // those far off are got again if need be
 		if i < w.at-webKeepOpen || i > w.at+webKeepOpen || i != w.at && s.addr == webHome {
-			s.page, s.node = nil, nil
+			s.page, s.node = 0, nil
 		}
 	}
 	s := w.stop()
 	for i, o := range w.stops { // the pictures of the one before and the next stay, the others' sizes
-		if (i < w.at-1 || i > w.at+1) && (o.page == nil || o.page != s.page) {
+		if (i < w.at-1 || i > w.at+1) && (o.page == 0 || o.page != s.page) {
 			for _, p := range o.pics {
 				p.img, p.at = nil, nil
 			}
@@ -262,8 +237,18 @@ func (w *webWin) show(a *bro) {
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	w.laying, w.focus, w.found = nil, "", ""
-	w.turns = bookFlashEvery                                                                              // a new page: the old one's ghost goes
-	a.wm.changed = time.Now()                                                                             // the layout's kept with the address each browser shows (wmKeep)
+	w.lookStop()
+	w.shown = w.shown && !w.asSite()
+	w.turns = bookFlashEvery       // a new page: the old one's ghost goes
+	a.wm.changed = time.Now()      // the layout's kept with the address each browser shows (wmKeep)
+	if h := a.web.host; h != nil { // what those round it were shown with
+		for _, o := range w.stops {
+			if o.page != 0 && o.page != s.page {
+				h.Leave(o.page)
+			}
+		}
+	}
+	defer w.tidy(a)
 	if w.flow != nil && w.laid.page == s.page && w.laid.changes == s.changes && w.laid.whole == s.whole { // another place in the same page
 		w.findPlace()
 		w.needPics(a)
@@ -285,7 +270,7 @@ func (w *webWin) back(a *bro, d int) {
 		w.load.cancel()
 		w.load = nil
 	}
-	if w.stops[n].page == nil {
+	if w.stops[n].page == 0 {
 		w.get(a, w.stops[n].addr, n)
 		return
 	}
@@ -327,6 +312,14 @@ func (w *webWin) stopLoading(a *bro) {
 // way back comes back.
 func (w *webWin) toFrag(a *bro, frag string) {
 	old := w.stop()
+	if w.asSite() {
+		w.stops = append(w.stops[:w.at+1], w.atFrag(old, frag))
+		w.at++
+		a.wm.changed = time.Now()
+		w.turns++
+		w.draw(a) // the one shown stays till it's there
+		return
+	}
 	b, ok := w.flow.IDs[frag]
 	if frag == "top" && !ok {
 		b, ok = 0, true
@@ -336,18 +329,59 @@ func (w *webWin) toFrag(a *bro, frag string) {
 		w.draw(a)
 		return
 	}
-	s := *old
-	if i := strings.IndexByte(s.addr, '#'); i >= 0 {
-		s.addr = s.addr[:i]
-	}
-	s.addr += "#" + (&url.URL{Fragment: frag}).EscapedFragment()
-	w.stops = append(w.stops[:w.at+1], &s)
+	w.stops = append(w.stops[:w.at+1], w.atFrag(old, frag))
 	w.at++
+	w.stop().frag = ""
 	a.wm.changed = time.Now()
 	w.goTo(book.Pos{Block: b})
 	w.focus = ""
 	w.needPics(a)
 	w.draw(a)
+}
+
+// atFrag is stop s at an anchor of its page.
+func (w *webWin) atFrag(old *webStop, frag string) *webStop {
+	s := *old
+	if i := strings.IndexByte(s.addr, '#'); i >= 0 {
+		s.addr = s.addr[:i]
+	}
+	s.addr += "#" + (&url.URL{Fragment: frag}).EscapedFragment()
+	s.frag, s.node, s.part = frag, nil, 0
+	return &s
+}
+
+// event hears what happened in s, the page shown, by itself.
+func (w *webWin) event(a *bro, s *webStop, e host.Event) {
+	switch e.Kind {
+	case host.Changed:
+		s.changes++
+		w.settled(a)
+	case host.More:
+		if w.asSite() {
+			w.look.more++
+			w.settled(a)
+		}
+	case host.Titled:
+		s.title = e.Text
+		a.webTitled(s)
+		a.wmBar()
+		if a.shows(w) {
+			w.drawTitle(a)
+		}
+	case host.Went:
+		s.addr = e.Text
+		a.wm.changed = time.Now()
+		if a.shows(w) && w.ex == nil {
+			w.drawBar(a)
+			a.Mark(w.bar, true)
+		}
+	case host.Go:
+		w.get(a, e.Text, webPush)
+	case host.Says:
+		a.Notify(e.Text)
+	case host.Scripts:
+		a.Notify(e.Text)
+	}
 }
 
 // --- the start page, what was seen ---
@@ -356,20 +390,30 @@ func (a *bro) webRemember(s *webStop) {
 	if s.addr == webHome || strings.HasPrefix(s.addr, "data:") {
 		return
 	}
-	block := a.webLeftAt(s.addr)
+	block, part := a.webLeftAt(s.addr)
 	seen := slices.DeleteFunc(a.mem.WebSeen, func(p webSeenPage) bool { return p.URL == s.addr })
-	a.mem.WebSeen = append([]webSeenPage{{URL: s.addr, Title: s.title, At: time.Now().Unix(), Block: block}}, seen[:min(len(seen), webSeenMax-1)]...)
+	a.mem.WebSeen = append([]webSeenPage{{URL: s.addr, Title: s.title, At: time.Now().Unix(), Block: block, Part: part}}, seen[:min(len(seen), webSeenMax-1)]...)
 	a.mem.save()
 }
 
-// webLeftAt is the block addr was left at.
-func (a *bro) webLeftAt(addr string) int {
-	for _, p := range a.mem.WebSeen {
-		if p.URL == addr {
-			return p.Block
+// webTitled keeps s's title, which its scripts changed.
+func (a *bro) webTitled(s *webStop) {
+	for i := range a.mem.WebSeen {
+		if p := &a.mem.WebSeen[i]; p.URL == s.addr {
+			p.Title = s.title // saved with the next page
 		}
 	}
-	return 0
+}
+
+// webLeftAt is the block addr was left at, and how far in that was as its
+// site has it.
+func (a *bro) webLeftAt(addr string) (int, float64) {
+	for _, p := range a.mem.WebSeen {
+		if p.URL == addr {
+			return p.Block, p.Part
+		}
+	}
+	return 0, 0
 }
 
 // notePlace notes where the page shown is left; true if that's news, to
@@ -380,8 +424,8 @@ func (w *webWin) notePlace(a *bro) bool {
 		return false
 	}
 	for i := range a.mem.WebSeen {
-		if p := &a.mem.WebSeen[i]; p.URL == s.addr && p.Block != s.pos.Block {
-			p.Block = s.pos.Block
+		if p := &a.mem.WebSeen[i]; p.URL == s.addr && (p.Block != s.pos.Block || p.Part != s.part) {
+			p.Block, p.Part = s.pos.Block, s.part
 			return true
 		}
 	}
@@ -463,8 +507,11 @@ func (w *webWin) needPics(a *bro) {
 }
 
 func (w *webWin) getPic(a *bro, s *webStop, src string, p *webPic) {
-	client, ctx, from := a.webClient(), s.ctx, s.addr
-	slots, decode := a.web.pics, a.web.decode
+	h, ctx, page := a.webHost(), s.ctx, s.page
+	if h == nil {
+		return
+	}
+	slots := a.web.pics
 	go func() {
 		select {
 		case slots <- struct{}{}:
@@ -472,24 +519,9 @@ func (w *webWin) getPic(a *bro, s *webStop, src string, p *webPic) {
 		case <-ctx.Done():
 			return
 		}
-		var img *image.Gray
-		var size image.Point
-		err := webSafe(func() error {
-			ctx, cancel := context.WithTimeout(ctx, time.Minute)
-			defer cancel()
-			u, err := url.Parse(src)
-			if err != nil {
-				return err
-			}
-			b, err := client.Picture(ctx, u, from)
-			if err != nil {
-				return err
-			}
-			decode <- struct{}{}
-			defer func() { <-decode }()
-			img, size, err = webDecode(b)
-			return err
-		})
+		within, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		img, size, err := h.Picture(within, page, src)
 		if ctx.Err() != nil { // the page was left
 			return
 		}
@@ -509,36 +541,12 @@ func (w *webWin) getPic(a *bro, s *webStop, src string, p *webPic) {
 	}()
 }
 
-// webDecode reads a picture, gray on white, no bigger than the screen;
-// and its own size.
-func webDecode(b []byte) (*image.Gray, image.Point, error) {
-	c, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil {
-		return nil, image.Point{}, err
-	}
-	if c.Width <= 0 || c.Height <= 0 || c.Width > webPicArea/c.Height {
-		return nil, image.Point{}, fmt.Errorf("%d×%d is too big a picture", c.Width, c.Height)
-	}
-	m, _, err := image.Decode(bytes.NewReader(b))
-	if err != nil {
-		return nil, image.Point{}, err
-	}
-	size := image.Pt(c.Width, c.Height)
-	to := size
-	if most := max(to.X, to.Y); most > webPicSide {
-		to = image.Pt(max(1, to.X*webPicSide/most), max(1, to.Y*webPicSide/most))
-	}
-	g := image.NewGray(image.Rectangle{Max: to})
-	for i := range g.Pix { // what's see-through is the paper
-		g.Pix[i] = 255
-	}
-	xdraw.ApproxBiLinear.Scale(g, g.Rect, m, m.Bounds(), xdraw.Over, nil)
-	return g, size, nil
-}
-
 // picsIn shows the pictures that came, in a moment, with those that come
 // till then: each on its own would flash the page as many times.
-func (w *webWin) picsIn(a *bro) {
+func (w *webWin) picsIn(a *bro) { w.settled(a) }
+
+// settled shows what came in a moment, with what comes till then.
+func (w *webWin) settled(a *bro) {
 	if w.settle {
 		return
 	}

@@ -1,0 +1,180 @@
+package look
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"hellobro/web"
+)
+
+func open(t *testing.T, src string, o Options) (*web.Page, *Look) {
+	t.Helper()
+	u, _ := url.Parse("https://x.org/a")
+	p, err := web.Parse(u, strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.W == 0 {
+		o.W, o.H = 400, 300
+	}
+	if o.Zoom == 0 {
+		o.Zoom = 1
+	}
+	o.Base = u.String()
+	l, err := New(context.Background(), p.Markup(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, l
+}
+
+// Columns side by side, a sheet got by its whole address, and a tap on a
+// link in one of them found in the page's own tree.
+func TestLook(t *testing.T) {
+	p, l := open(t, `<link rel=stylesheet href=s.css><div id=c><nav><a href=/one>one</a></nav><main><a href="/two">two</a></main></div>`, Options{
+		Bytes: func(addr string) ([]byte, bool) {
+			if addr != "https://x.org/s.css" {
+				t.Errorf("asked for %s", addr)
+			}
+			return []byte("body{margin:0} #c{display:flex} nav{width:100px;background:#000} main{flex:1} a{display:block;height:50px}"), true
+		},
+	})
+	g, err := l.Draw(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.GrayAt(90, 40).Y != 0 || g.GrayAt(200, 40).Y != 255 {
+		t.Errorf("the columns: %d, %d", g.GrayAt(90, 40).Y, g.GrayAt(200, 40).Y)
+	}
+	if got := p.Click(l.Hit(0, image.Pt(300, 20))).URL; got != "https://x.org/two" {
+		t.Errorf("tapped two: %q", got)
+	}
+	sp := l.Spots(0)
+	if len(sp) != 2 || sp[0].At[0] != image.Rect(0, 0, 100, 50) || p.Click(sp[0].ID).URL != "https://x.org/one" {
+		t.Errorf("what can be tapped: %+v", sp)
+	}
+}
+
+func TestTurning(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<style>body{margin:0} header{position:sticky;top:0;height:40px;background:#ccc} p{margin:0;height:30px;line-height:30px}</style><header>Site</header>`)
+	for i := range 40 {
+		b.WriteString("<p id=p" + string(rune('a'+i%26)) + ">line " + strings.Repeat("x", i) + "</p>")
+	}
+	_, l := open(t, b.String(), Options{})
+	if l.Height() != 1240 {
+		t.Fatalf("height %d", l.Height())
+	}
+	if n := l.Bar(0); n != 0 {
+		t.Errorf("a bar of %d at the top, where nothing goes under it", n)
+	}
+	if n := l.Bar(300); n != 40 {
+		t.Errorf("the site's bar: %d", n)
+	}
+	// The window ends at 300: the line from 280 is cut, and is first next.
+	y := l.Next(0)
+	if y > 240 || y < 220 {
+		t.Errorf("next: %d", y)
+	}
+	seen := 0
+	for y := 0; seen < 40; seen++ {
+		n := l.Next(y)
+		if n == y {
+			break
+		}
+		y = n
+	}
+	if seen < 4 || seen > 8 {
+		t.Errorf("%d turns to the end", seen)
+	}
+	if y := l.Prev(l.Height()); y <= 0 {
+		t.Errorf("before the end: %d", y)
+	}
+	if y, ok := l.Find(0, "LINE  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"); !ok || y < 800 {
+		t.Errorf("found at %d, %v", y, ok)
+	}
+	if _, ok := l.Find(0, "nowhere"); ok {
+		t.Error("found nowhere")
+	}
+}
+
+// The place is an element, which is still the one when the page is laid out
+// for another width, or shown as a book.
+func TestPlace(t *testing.T) {
+	src := "<style>body{margin:0}</style>" + strings.Repeat("<p>some words that take more lines in a narrow window than in one that's wide</p>", 40)
+	p, l := open(t, src, Options{})
+	at := l.At(900)
+	if len(at) == 0 {
+		t.Fatal("no place")
+	}
+	id := at[0]
+	m, err := New(context.Background(), p.Markup(), Options{W: 200, H: 300, Zoom: 1, Base: "https://x.org/a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, ok := m.Where(id)
+	if was, _ := l.Where(id); !ok || y <= was {
+		t.Errorf("at %d, was %d, %v", y, was, ok)
+	}
+	if f := p.Flow(true); !strings.Contains(strings.Join(strings.Fields(f.Blocks[0].Spans[0].Text), " "), "some words") {
+		t.Error("the book's")
+	} else {
+		in := false
+		for _, n := range f.Nodes {
+			in = in || n == id
+		}
+		if !in {
+			t.Error("the place isn't in the book's way")
+		}
+	}
+}
+
+func TestPicture(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 10, 5))
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 255
+	}
+	_, l := open(t, `<style>body{margin:0}img{display:block}</style><img src="/p.png">`, Options{
+		Picture: func(addr string) (Picture, bool) { return Picture{100, 50, img}, addr == "https://x.org/p.png" },
+	})
+	g, err := l.Draw(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.GrayAt(95, 45).Y > 40 || g.GrayAt(105, 45).Y != 255 {
+		t.Errorf("its size isn't the one it says: %d %d", g.GrayAt(95, 45).Y, g.GrayAt(105, 45).Y)
+	}
+}
+
+// The page written out is UTF-8, though nothing in it says so.
+func TestUTF8(t *testing.T) {
+	_, l := open(t, "<meta charset=windows-1251><p>Alt+← — да</p>", Options{})
+	if _, ok := l.Find(0, "alt+← — да"); !ok {
+		t.Error("its letters were read as something else")
+	}
+}
+
+func BenchmarkDraw(b *testing.B) {
+	css, err := os.ReadFile("../../harness/web/styled.css")
+	if err != nil {
+		b.Skip(err)
+	}
+	src, _ := os.ReadFile("../../harness/web/styled.html")
+	u, _ := url.Parse("http://x.org/styled.html")
+	p, _ := web.Parse(u, bytes.NewReader(src))
+	l, err := New(context.Background(), p.Markup(), Options{W: 1368, H: 1700, Zoom: 1.5, Base: u.String(),
+		Bytes: func(string) ([]byte, bool) { return css, true }})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := l.Draw(context.Background(), 0); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

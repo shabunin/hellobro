@@ -65,6 +65,8 @@ type Response struct {
 	URL  *url.URL
 	Type string // "text/html; charset=…"
 	Body []byte
+	// Status is the site's: 404 has a page too. 0 for what's no site's.
+	Status int
 }
 
 // Get gets u: http, https, file (a directory is a page of links) or data.
@@ -80,6 +82,16 @@ func (c *Client) Picture(ctx context.Context, u *url.URL, from string) ([]byte, 
 		return nil, err
 	}
 	return r.Body, nil
+}
+
+// Part gets what a page is made of besides: a style sheet, a font, a
+// script.
+func (c *Client) Part(ctx context.Context, u *url.URL, from string) (*Response, error) {
+	r, err := c.get(ctx, u, from, "*/*", picMax)
+	if err == nil && r.Status >= 400 {
+		return nil, fmt.Errorf("%s says: %d", u.Host, r.Status)
+	}
+	return r, err
 }
 
 func (c *Client) get(ctx context.Context, u *url.URL, from, accept string, most int64) (*Response, error) {
@@ -122,7 +134,7 @@ func (c *Client) get(ctx context.Context, u *url.URL, from, accept string, most 
 	if t == "" {
 		t = http.DetectContentType(body)
 	}
-	return &Response{resp.Request.URL, t, body}, nil
+	return &Response{URL: resp.Request.URL, Type: t, Body: body, Status: resp.StatusCode}, nil
 }
 
 // plainError is err in fewer words than net/http's.
@@ -163,7 +175,7 @@ func readFile(u *url.URL, most int64) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Response{u, fileType(name, b), b}, nil
+	return &Response{URL: u, Type: fileType(name, b), Body: b}, nil
 }
 
 // fileType is what a file is, by its name: Go's own table, as the Kobo
@@ -225,7 +237,7 @@ func listDir(dir string) (*Response, error) {
 	}
 	b.WriteString("</ul>")
 	u, _ := url.Parse(FileURL(dir))
-	return &Response{u, "text/html; charset=utf-8", []byte(b.String())}, nil
+	return &Response{URL: u, Type: "text/html; charset=utf-8", Body: []byte(b.String())}, nil
 }
 
 // FileURL is the file at p as an address.
@@ -248,9 +260,9 @@ func readData(u *url.URL) (*Response, error) {
 		if err != nil {
 			b, err = base64.RawStdEncoding.DecodeString(data)
 		}
-		return &Response{u, t, b}, err
+		return &Response{URL: u, Type: t, Body: b}, err
 	}
-	return &Response{u, t, []byte(data)}, nil
+	return &Response{URL: u, Type: t, Body: []byte(data)}, nil
 }
 
 const search = "https://html.duckduckgo.com/html/?q="

@@ -15,7 +15,8 @@ run they freeze Nickel and draw an e-ink UI through FBInk.
 - `book/`: EPUBs read and laid out for the reader (`bookwin.go`);
   `pdf/`: PDFs, through MuPDF (cgo; `build-mupdf.sh` builds it once
   into `third_party/mupdf/`, not in git; `make` does when it's missing)
-- `web/`: the browser's pages (`webwin.go`): got, kept as a live tree,
+- `web/`: the browser's pages (`webwin.go`), in a process of their own
+  (`hellobro --web`, `web/host`): got, kept as a live tree,
   made `book`'s blocks; scripts' places are ready, none run yet
   ([docs/browser.md](docs/browser.md))
 - `dict/`: StarDict dictionaries, for a word held in the reader
@@ -94,7 +95,8 @@ harness/relay.sh OUT                  # the relay, sshd playing the VPS
   Trackpad's fingers (`pad_swipe()`, `pad_click()`), written as the
   kernel's HID debug file has them. `typed` is letters typed along a
   line, the cursor after them (`FAKE_SNAP_AREA=300`). `web` serves
-  `harness/web` to the browser itself (`WEB_PORT`, 8091).
+  `harness/web` to the browser itself (`WEB_PORT`, 8091); `website` a
+  page as its site has it (`TIMEOUT=260`).
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).
@@ -155,6 +157,10 @@ ssh -p 2022 kobo.local <command>      # a shell on the Kobo, as root
   `/sys/kernel/debug/hid/DEVICE/events` first, as text, in a 512-byte
   ring per reader. A Magic Trackpad's multitouch report (0x31, asked for
   by the feature report F1 02 01 over hidraw) comes only there.
+- Go's code is over 16 MB, further than a Thumb call reaches: in its own
+  order GNU ld then breaks the start of a static binary (dead before
+  `main`). `tools/gotext.ld` keeps C's code together. If a build won't
+  even `qemu-arm ./hellobro --version`, look there.
 - e-ink: never overlap an update with one still in flight (`blit` waits
   for it: a third of a second for a small one). Updates apart don't
   wait, four small ones at a time. So what's to show at once is sent

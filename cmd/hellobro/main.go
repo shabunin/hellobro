@@ -100,6 +100,10 @@ func main() {
 		mountMain(os.Args[2], os.Args[3])
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--web" { // the browser's pages (webhost.go), screen untouched
+		webMain()
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--alpine-init" { // a jail's first process (alpineinit.go), screen untouched
 		alpineInit(os.Args[2])
 		return

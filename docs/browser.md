@@ -17,9 +17,46 @@ and where scripts will go.
 5. `webwin.go` draws a page or two of them; `webnav.go` has the way back,
    the pictures and the start page; `webex.go` the `:` commands.
 
-3 and 4 are done aside, and so is a tap: hellobro's main loop never waits
-for a page. What panics in a page's work is an error (`webSafe`), not the
-end of hellobro.
+1 to 3 are done in a process of their own (below), 4 aside, and so is a
+tap: hellobro's main loop never waits for a page.
+
+## As its site has it
+
+The other way (`v`, `weblook.go`): `Page.Markup` writes the tree out, and
+`web/look` lays that out with
+[onerender](../third_party/one/README.md), which reads the style sheets,
+then draws a windowful, which becomes grays. Each element is written with
+its number in the page (`data-hb`), so what's tapped there is found here:
+links, `<details>` and, later, scripts are the page's, in both ways.
+
+- The sheets, fonts and pictures are got a few at a time, before the
+  layout asks for them one by one (`web/host/parts.go`). It waits 15 s
+  for sheets, 5 for pictures; those that come later have it laid out
+  again (`host.More`).
+- The next screenful starts with the line the last one cut, under the
+  site's own bar if it has one that stays (`Look.Next`, `Look.Bar`). It's
+  drawn ahead; the last four are kept.
+- Going from one way to the other, or to another zoom, the place is the
+  element at the top, and what that's in if it doesn't show there.
+- Blurred shadows are hairlines, and nothing is animated.
+
+On the PC a heavy page (GitHub, Wikipedia) takes a second or so to lay
+out, and 20 to 100 ms a windowful; the Kobo is about ten times slower.
+
+## The pages' process
+
+A page is whatever its writer put in it: its layout may want more memory
+than the Kobo has. So the pages live in `hellobro --web` (`web/host`,
+`webhost.go`), started with the first browser window and let go with the
+last, spoken to with net/rpc over its stdin and stdout. It's the first to
+go when the Kobo runs out of memory (`oom_score_adj`), and nicer than the
+terminals. It stops what it's doing at 420 MB, and ends itself at 520.
+When it's gone, the windows say so, and `r` gets the page again.
+
+What happens in a page without being asked (pictures came late, later what
+its scripts do) comes back as events (`host.Event`).
+
+## Taps
 
 A tap finds a `Link` in what was laid out, which stands for a node of the
 tree (`Flow.Target`). `Page.Click` hands the node the tap, and from it
