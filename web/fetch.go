@@ -42,12 +42,16 @@ const (
 
 // Client gets pages and their pictures. Its cookies are in memory only:
 // some sites send you round in circles without any.
-type Client struct{ http *http.Client }
+type Client struct {
+	http *http.Client
+	home homes // ask.go
+}
 
 func NewClient() *Client {
-	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
-	return &Client{&http.Client{
-		Jar: jar,
+	all, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	c := &Client{}
+	c.http = &http.Client{
+		Jar: jar{all, &c.home},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
@@ -57,7 +61,8 @@ func NewClient() *Client {
 			MaxIdleConnsPerHost:   3,
 			ForceAttemptHTTP2:     true,
 		},
-	}}
+	}
+	return c
 }
 
 // Response is what came: from where in the end, what it is, all of it.
@@ -73,6 +78,21 @@ type Response struct {
 // Who may ask for a file is the page's to say (Page.resolve).
 func (c *Client) Get(ctx context.Context, u *url.URL, from string) (*Response, error) {
 	return c.get(ctx, u, from, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8", pageMax)
+}
+
+// Send sends a form, and gets the page that comes of it.
+func (c *Client) Send(ctx context.Context, u *url.URL, from string, q *Post) (*Response, error) {
+	f, err := url.Parse(from)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
+		return nil, errors.New("can't send a form there")
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", u.String(), bytes.NewReader(q.Body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", q.Type)
+	req.Header.Set("Origin", Origin(f)) // the site checks it's its own form
+	return c.do(req, from, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8", pageMax)
 }
 
 // Picture gets a picture's bytes.
@@ -108,6 +128,11 @@ func (c *Client) get(ctx context.Context, u *url.URL, from, accept string, most 
 	if err != nil {
 		return nil, err
 	}
+	return c.do(req, from, accept, most)
+}
+
+func (c *Client) do(req *http.Request, from, accept string, most int64) (*Response, error) {
+	u := req.URL
 	req.Header.Set("User-Agent", agent)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "en,*;q=0.5")

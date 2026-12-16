@@ -34,15 +34,21 @@ func (p *Page) Markup() []byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var b bytes.Buffer
-	p.write(&b, p.doc)
+	p.write(&b, p.doc, 0)
 	return b.Bytes()
 }
 
-// write walks without recursion: a tree may be as deep as its writer liked.
-func (p *Page) write(b *bytes.Buffer, root *html.Node) {
+// write walks without recursion, but into shadows: a tree may be as deep as
+// its writer liked.
+func (p *Page) write(b *bytes.Buffer, root *html.Node, deep int) {
 	n := root
 	for {
 		in := p.open(b, n)
+		if s := p.shadows[n]; s != nil && in && deep < 50 {
+			b.WriteString(`<template shadowrootmode="open">`)
+			p.write(b, s, deep+1)
+			b.WriteString("</template>")
+		}
 		if in && n.FirstChild != nil {
 			n = n.FirstChild
 			continue

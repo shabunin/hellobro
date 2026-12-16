@@ -6,6 +6,7 @@ package web
 // style attributes, what hides things counts.
 
 import (
+	"cmp"
 	"net/url"
 	"strconv"
 	"strings"
@@ -94,6 +95,9 @@ func bodyOf(doc *html.Node) *html.Node {
 	return doc
 }
 
+// Words is how much there is to read in it.
+func (f *Flow) Words() int { return words(f) }
+
 func words(f *Flow) int {
 	n := len(f.Pics) * 40
 	for _, b := range f.Blocks {
@@ -156,6 +160,7 @@ type flower struct {
 	bullet string
 	col    int // the column in a <pre>'s line, for its tabs
 	seen   map[string]bool
+	deep   int // in so many shadows
 }
 
 func (p *Page) flow(root *html.Node, whole, main bool) *Flow {
@@ -171,13 +176,29 @@ func (p *Page) flow(root *html.Node, whole, main bool) *Flow {
 }
 
 func (w *flower) children(n *html.Node, st flowing) {
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		switch c.Type {
-		case html.TextNode:
-			w.text(c.Data, st)
-		case html.ElementNode:
-			w.element(c, st)
+	if s := w.p.shadows[n]; s != nil && w.deep < 50 { // shown in its place
+		w.deep++
+		defer func() { w.deep-- }()
+		n = s
+	} else if n.DataAtom == atom.Slot && w.deep > 0 {
+		if in := w.p.slotted(n); in != nil {
+			for _, c := range in {
+				w.child(c, st)
+			}
+			return
 		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		w.child(c, st)
+	}
+}
+
+func (w *flower) child(c *html.Node, st flowing) {
+	switch c.Type {
+	case html.TextNode:
+		w.text(c.Data, st)
+	case html.ElementNode:
+		w.element(c, st)
 	}
 }
 
@@ -190,11 +211,10 @@ var blocks = map[atom.Atom]bool{
 	atom.Pre: true, atom.Section: true, atom.Summary: true, atom.Table: true, atom.Tr: true, atom.Ul: true,
 }
 
-// unshown are the elements with nothing to read in them. A form's
-// controls among them, till forms work.
+// unshown are the elements with nothing to read in them.
 var unshown = map[atom.Atom]bool{
 	atom.Head: true, atom.Script: true, atom.Style: true, atom.Template: true, atom.Svg: true, atom.Canvas: true, atom.Object: true, atom.Embed: true,
-	atom.Button: true, atom.Select: true, atom.Textarea: true, atom.Datalist: true, atom.Title: true, atom.Link: true, atom.Meta: true, atom.Map: true,
+	atom.Datalist: true, atom.Title: true, atom.Link: true, atom.Meta: true, atom.Map: true,
 	atom.Progress: true, atom.Meter: true,
 }
 
@@ -222,7 +242,7 @@ var headScale = [7]float32{1, 1.5, 1.3, 1.15, 1.05, 1, 0.9}
 
 // skips says if n isn't to be shown.
 func (w *flower) skips(n *html.Node) bool {
-	if unshown[n.DataAtom] || n.Namespace == "svg" || hidden(n) {
+	if unshown[n.DataAtom] || n.Namespace == "svg" || hidden(n) || n.DataAtom == atom.Noscript && w.p.Scripting {
 		return true
 	}
 	if _, open := hasAttr(n, "open"); n.DataAtom == atom.Dialog && !open {
@@ -295,6 +315,9 @@ func (w *flower) element(n *html.Node, st flowing) {
 		if _, ok := hasAttr(n, "href"); ok {
 			if t := strings.TrimSpace(textOf(n)); t == "¶" || t == "#" || t == "§" || t == "🔗" { // a heading's link to itself
 				return
+			}
+			if w.cur != nil && len(w.cur.Spans) > 0 && !w.endsSpace() && w.cur.Spans[len(w.cur.Spans)-1].Link != "" {
+				w.span(" ", flowing{scale: st.scale, align: st.align, indent: st.indent}) // a menu's, apart by its style
 			}
 			st.link = w.target(n)
 		}
@@ -374,13 +397,19 @@ func (w *flower) element(n *html.Node, st flowing) {
 		}
 		return
 	case atom.Input:
-		if attr(n, "type") == "checkbox" { // a list of things to do
-			mark := "[ ] "
-			if _, ok := hasAttr(n, "checked"); ok {
-				mark = "[x] "
-			}
-			w.span(mark, st)
+		w.input(n, st)
+		return
+	case atom.Button:
+		w.button(n, strings.ToLower(attr(n, "type")), textOf(n), st)
+		return
+	case atom.Select:
+		if st.link = w.target(n); picked(n) >= 0 {
+			w.span("["+oneLine(textOf(options(n)[picked(n)]))+" …]", st)
 		}
+		return
+	case atom.Textarea:
+		st.link = w.target(n)
+		w.field(oneLine(textOf(n)), w.p.labelOf(n), st)
 		return
 	case atom.Math: // its text, as far as that goes
 		st.style |= book.Italic
@@ -787,4 +816,62 @@ func (w *flower) add(b book.Block, n *html.Node) {
 	b.Above, w.gap = w.gap, 0
 	w.f.Blocks = append(w.f.Blocks, b)
 	w.f.Nodes = append(w.f.Nodes, w.p.id(n))
+}
+
+// --- a form's controls ---
+
+// field is one to type in: what's in it, or what it's for.
+func (w *flower) field(v, label string, st flowing) {
+	if r := []rune(v); len(r) > 60 {
+		v = string(r[:60]) + "…"
+	}
+	if v == "" {
+		v = strings.TrimSpace(label + " ______")
+	}
+	w.span("["+v+"]", st)
+}
+
+func (w *flower) input(n *html.Node, st flowing) {
+	_, on := hasAttr(n, "checked")
+	_, off := hasAttr(n, "disabled")
+	if !off { // else a list of things done, likely
+		if t := strings.ToLower(attr(n, "type")); t != "hidden" {
+			st.link = w.target(n)
+		}
+	}
+	switch t := strings.ToLower(attr(n, "type")); t {
+	case "checkbox":
+		w.span(map[bool]string{true: "[x]", false: "[ ]"}[on], st)
+		st.link = ""
+		w.span(" ", st)
+	case "radio":
+		w.span(map[bool]string{true: "(x)", false: "( )"}[on], st)
+		st.link = ""
+		w.span(" ", st)
+	case "submit", "button", "reset":
+		w.button(n, t, cmp.Or(attr(n, "value"), map[string]string{"submit": "Send"}[t]), st)
+	case "image":
+		w.button(n, "submit", cmp.Or(attr(n, "alt"), "Send"), st)
+	case "hidden", "range", "color", "file":
+	case "password":
+		w.field(strings.Repeat("•", min(12, len(attr(n, "value")))), w.p.labelOf(n), st)
+	default:
+		w.field(oneLine(attr(n, "value")), w.p.labelOf(n), st)
+	}
+}
+
+// button is one that does something: sends a form, or is a script's.
+func (w *flower) button(n *html.Node, kind, words string, st flowing) {
+	words = oneLine(words)
+	if words == "" { // an icon's
+		words = oneLine(cmp.Or(attr(n, "aria-label"), attr(n, "title")))
+	}
+	if words == "" || kind == "reset" || !w.p.Scripting && (kind == "button" || w.p.formOf(n) == nil) {
+		return
+	}
+	st.link = w.target(n)
+	w.span(" ", flowing{scale: st.scale, align: st.align, indent: st.indent})
+	w.span("["+words+"]", st)
+	st.link = ""
+	w.span(" ", st)
 }

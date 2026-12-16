@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -21,21 +22,23 @@ import (
 // lays it out aside while it takes taps and its scripts run, so what reads
 // or changes the tree holds mu (Lock, for package script).
 type Page struct {
+	// URL is its address. A script may change it (history.pushState), to
+	// another of the same site: read it with Lock held once they run.
 	URL *url.URL
 	// Scripting is whether its scripts run (package script). The parser wants
 	// to know: what's in a <noscript> is elements if they don't, and text if
 	// they do.
 	Scripting bool
-	// OnClick hears of a click on n before the page does what a browser
-	// would by itself; true, and it doesn't (preventDefault). A script's.
-	OnClick func(n *html.Node) (handled bool)
 
 	mu    sync.Mutex
 	doc   *html.Node
 	base  *url.URL
-	count int                // how often the tree changed
+	files bool
+	count atomic.Int64       // how often the tree changed
 	ids   map[*html.Node]int // elements by number, from 1: what the window calls them
 	nodes []*html.Node
+
+	shadows, hosts map[*html.Node]*html.Node
 }
 
 // Lock keeps the tree still, or lets one change it.
@@ -46,14 +49,10 @@ func (p *Page) Unlock() { p.mu.Unlock() }
 func (p *Page) Doc() *html.Node { return p.doc }
 
 // Touch notes that the tree changed. The caller holds Lock.
-func (p *Page) Touch() { p.count++ }
+func (p *Page) Touch() { p.count.Add(1) }
 
 // Changes is how often the tree changed.
-func (p *Page) Changes() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.count
-}
+func (p *Page) Changes() int { return int(p.count.Load()) }
 
 // ID is n's number, its own as long as the page is open. The caller holds
 // Lock.
@@ -117,13 +116,73 @@ func parsePage(u *url.URL, r io.Reader, scripting bool) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Page{URL: u, Scripting: scripting, doc: doc, base: u}
+	p := &Page{URL: u, Scripting: scripting, doc: doc, base: u, files: u.Scheme == "file" || u.Scheme == "about"}
 	if b := find(doc, func(n *html.Node) bool { return n.DataAtom == atom.Base && attr(n, "href") != "" }); b != nil {
 		if bu, err := u.Parse(attr(b, "href")); err == nil && (bu.Scheme == "http" || bu.Scheme == "https") {
 			p.base = bu
 		}
 	}
+	p.shades()
 	return p, nil
+}
+
+// shades makes the <template>s that say they're their elements' shadows
+// that.
+func (p *Page) shades() {
+	var ts []*html.Node
+	for n := range p.doc.Descendants() {
+		if n.DataAtom == atom.Template {
+			if _, ok := hasAttr(n, "shadowrootmode"); ok {
+				ts = append(ts, n)
+			}
+		}
+	}
+	for _, t := range ts {
+		h := t.Parent
+		if h.Type != html.ElementNode || p.shadows[h] != nil {
+			continue
+		}
+		f := &html.Node{Type: html.DocumentNode}
+		for c := t.FirstChild; c != nil; c = t.FirstChild {
+			t.RemoveChild(c)
+			f.AppendChild(c)
+		}
+		h.RemoveChild(t)
+		p.SetShadow(h, f)
+	}
+}
+
+// slotted is what a shadow's <slot> shows: what the element the shadow is of
+// has for it; nil for what's in the slot itself.
+func (p *Page) slotted(slot *html.Node) []*html.Node {
+	r := slot
+	for r.Parent != nil {
+		r = r.Parent
+	}
+	h := p.hosts[r]
+	if h == nil {
+		return nil
+	}
+	var out []*html.Node
+	for c := range h.ChildNodes() {
+		if (c.Type == html.TextNode && strings.TrimSpace(c.Data) != "" || c.Type == html.ElementNode) && attr(c, "slot") == attr(slot, "name") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Shadow is the tree an element shows in place of its own (a web
+// component's shadow root), nil if it has none; Host is the element a root
+// is of. The caller holds Lock.
+func (p *Page) Shadow(n *html.Node) *html.Node  { return p.shadows[n] }
+func (p *Page) Host(root *html.Node) *html.Node { return p.hosts[root] }
+
+func (p *Page) SetShadow(n, root *html.Node) {
+	if p.shadows == nil {
+		p.shadows, p.hosts = map[*html.Node]*html.Node{}, map[*html.Node]*html.Node{}
+	}
+	p.shadows[n], p.hosts[root] = root, n
 }
 
 // Title is the page's, or its address if it has none.
@@ -173,24 +232,27 @@ func (p *Page) resolve(ref string) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.Scheme == "file" && p.URL.Scheme != "file" && p.URL.Scheme != "about" {
+	if u.Scheme == "file" && !p.files {
 		return nil, errors.New("a web page can't open the Kobo's files")
 	}
 	return u, nil
 }
 
-// Action is what came of a tap: one of the first three, or none.
+// Action is what came of a tap: one of these, or none.
 type Action struct {
-	URL     string // go there
-	Frag    string // to this place in the page
-	Say     string // it can't, and why
-	Changed bool   // the page changed: make what shows of it again (Flow)
+	URL  string  // go there
+	Post *Post   // and send it this
+	Frag string  // to this place in the page
+	Say  string  // it can't, and why
+	Ask  *Asking // type this (Fill)
+
+	Changed bool // the page changed: make what shows of it again (Flow)
 }
 
-// Click taps the element numbered id, one of a Flow's targets say: the
-// page's scripts hear of it first, then what it's in, from it out, as a
-// browser's click event goes; the first that does something with it has
-// it. Not for a main loop: it waits for a Flow being made, and for scripts.
+// Click taps the element numbered id, one of a Flow's targets say, of a
+// page with no scripts (else it's package script's). What it's in, from it
+// out, may do something with it; the first that does has it. Not for a main
+// loop: it waits for a Flow being made.
 func (p *Page) Click(id int) Action {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -198,26 +260,26 @@ func (p *Page) Click(id int) Action {
 	if n == nil {
 		return Action{}
 	}
-	was := p.count
-	var act Action
-	if p.OnClick == nil || !p.OnClick(n) {
-		act = p.Default(n)
-	}
-	act.Changed = p.count != was
+	was := p.Changes()
+	act := p.Default(n)
+	act.Changed = p.Changes() != was
 	return act
 }
 
 // Default is what a click on n does by itself. The caller holds Lock.
 func (p *Page) Default(n *html.Node) Action {
 	for ; n != nil; n = n.Parent {
+		if act, ok := p.control(n); ok {
+			return act
+		}
 		switch n.DataAtom {
 		case atom.A, atom.Area:
 			if href, ok := hasAttr(n, "href"); ok {
-				return p.follow(href)
+				return p.Follow(href)
 			}
 		case atom.Iframe, atom.Video, atom.Audio, atom.Source:
 			if src := mediaSrc(n); src != "" {
-				return p.follow(src)
+				return p.Follow(src)
 			}
 		case atom.Summary:
 			if d := n.Parent; d != nil && d.DataAtom == atom.Details { // opened, or shut
@@ -234,7 +296,41 @@ func (p *Page) Default(n *html.Node) Action {
 	return Action{}
 }
 
-func (p *Page) follow(href string) Action {
+// Move gives the page another address, its own still (history.pushState).
+// The caller holds Lock.
+func (p *Page) Move(u *url.URL) {
+	if p.base == p.URL { // no <base> says otherwise
+		p.base = u
+	}
+	p.URL = u
+}
+
+// Scripts is how many it has that would do something: none, and there's no
+// need to run any.
+func (p *Page) Scripts() int {
+	n := 0
+	for d := range p.doc.Descendants() {
+		if d.Type != html.ElementNode {
+			continue
+		}
+		if d.DataAtom == atom.Script {
+			if t := strings.ToLower(attr(d, "type")); t == "" || t == "module" || strings.Contains(t, "javascript") {
+				n++
+			}
+			continue
+		}
+		for _, a := range d.Attr {
+			if len(a.Key) > 4 && strings.HasPrefix(a.Key, "on") {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// Follow is what a link to href does. The caller holds Lock.
+func (p *Page) Follow(href string) Action {
 	u, err := p.resolve(href)
 	switch {
 	case err != nil:
@@ -324,7 +420,7 @@ func (p *Page) Anchor(frag string) int {
 }
 
 // Files says if the page may have the Kobo's own: it's one of them.
-func (p *Page) Files() bool { return p.URL.Scheme == "file" || p.URL.Scheme == "about" }
+func (p *Page) Files() bool { return p.files }
 
 // Base is the address the page's own are from.
 func (p *Page) Base() *url.URL { return p.base }
