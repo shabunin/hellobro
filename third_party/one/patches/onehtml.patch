@@ -1,0 +1,350 @@
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/cascade_pseudo.go onehtml/cascade_pseudo.go
+--- a/cascade_pseudo.go
++++ b/cascade_pseudo.go
+@@ -113,7 +113,8 @@
+ 				continue
+ 			}
+ 			base := len(es)
+-			for _, e := range list {
++			for _, li := range rs.pseudoCandidates(name, list, n) {
++				e := list[li]
+ 				var ok bool
+ 				prox := int32(noScope)
+ 				if c := e.r.sel.items[e.item]; c.slotted != nil {
+@@ -359,3 +360,60 @@
+ 	}
+ 	return ""
+ }
++
++// pseudoIndex sorts the selectors for one pseudo-element by a class their
++// last compound wants, as byClass does for elements': a site's hundreds of
++// ::before rules are not tried on every element then.
++type pseudoIndex struct {
++	byClass map[string][]int32 // places in the list
++	rest    []int32
++}
++
++func newPseudoIndex(list []entry) *pseudoIndex {
++	x := &pseudoIndex{byClass: map[string][]int32{}}
++	for i, e := range list {
++		c, class := e.r.sel.items[e.item], ""
++		if c.slotted == nil && c.part == nil && len(c.comps) > 0 {
++			last := &c.comps[len(c.comps)-1]
++			for j := range last.simples {
++				if sm := &last.simples[j]; sm.Kind == selector.KindClass {
++					class = sm.lname
++					break
++				}
++			}
++		}
++		if class == "" {
++			x.rest = append(x.rest, int32(i))
++		} else {
++			x.byClass[class] = append(x.byClass[class], int32(i))
++		}
++	}
++	return x
++}
++
++// pseudoCandidates are the places in list, in order, of the selectors that
++// may match n.
++func (rs *ruleSet) pseudoCandidates(name string, list []entry, n Node) []int32 {
++	x := rs.pseudoBy[name] // made in finish
++	if len(x.byClass) == 0 {
++		return x.rest
++	}
++	d := n.doc
++	r := &d.nodes[n.id]
++	var out []int32
++	for i := int32(0); i < int32(r.nattr); i++ {
++		at := &d.attrs[r.attr+i]
++		if at.ns != NoNamespace || at.name != atomClass {
++			continue
++		}
++		for _, class := range strings.FieldsFunc(d.str(at.value), func(c rune) bool { return c < 128 && isASCIISpace(byte(c)) }) {
++			out = append(out, x.byClass[asciiLowerString(class)]...)
++		}
++	}
++	if len(out) == 0 {
++		return x.rest
++	}
++	out = append(out, x.rest...)
++	slices.Sort(out)
++	return slices.Compact(out)
++}
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/cascade_rules.go onehtml/cascade_rules.go
+--- a/cascade_rules.go
++++ b/cascade_rules.go
+@@ -184,6 +184,7 @@
+ 
+ 	byID, byClass, byAttr, byType map[string][]entry
+ 	pseudo                        map[string][]entry // selectors ending in a pseudo-element, by its name
++	pseudoBy                      map[string]*pseudoIndex
+ 	other                         []entry
+ 	total                         int32 // number of layer ranks
+ }
+@@ -219,6 +220,10 @@
+ 			rs.add(entry{r, int32(i), c.spec}, c)
+ 		}
+ 	}
++	rs.pseudoBy = make(map[string]*pseudoIndex, len(rs.pseudo))
++	for name, list := range rs.pseudo {
++		rs.pseudoBy[name] = newPseudoIndex(list)
++	}
+ }
+ 
+ // layerRank is the rank of declarations in layer l. Important declarations
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/internal/style/propcache.go onehtml/internal/style/propcache.go
+--- a/internal/style/propcache.go
++++ b/internal/style/propcache.go
+@@ -0,0 +1,39 @@
++package style
++
++// propCache holds a style's computed values by property. A style that is
++// parsed in full has some four hundred of them read, so a map grows through
++// seven sizes and ends up ten kilobytes big; pages of an array are filled in
++// place, and a style only asked for a few has only a few.
++type propCache struct {
++	pages []*propPage
++}
++
++type propPage struct {
++	have uint32
++	vals [32]string
++}
++
++func (c *propCache) get(p Prop) (string, bool) {
++	i := int(p) >> 5
++	if i >= len(c.pages) || c.pages[i] == nil {
++		return "", false
++	}
++	pg := c.pages[i]
++	if pg.have&(1<<(p&31)) == 0 {
++		return "", false
++	}
++	return pg.vals[p&31], true
++}
++
++func (c *propCache) put(p Prop, v string) {
++	if c.pages == nil {
++		c.pages = make([]*propPage, NumProps>>5+1)
++	}
++	pg := c.pages[int(p)>>5]
++	if pg == nil {
++		pg = new(propPage)
++		c.pages[int(p)>>5] = pg
++	}
++	pg.have |= 1 << (p & 31)
++	pg.vals[p&31] = v
++}
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/internal/style/props.go onehtml/internal/style/props.go
+--- a/internal/style/props.go
++++ b/internal/style/props.go
+@@ -14,7 +14,10 @@
+ // bounded by the limits in Limits.
+ package style
+ 
+-import "sort"
++import (
++	"sort"
++	"sync"
++)
+ 
+ // propInfo is one row of the generated property table.
+ type propInfo struct {
+@@ -108,17 +111,37 @@
+ // resolves to the property it stands for. Custom properties and unknown names
+ // report false.
+ func Lookup(name string) (Prop, bool) {
+-	name = asciiLower(name)
+-	i := sort.Search(len(propTable), func(i int) bool { return propTable[i].name >= name })
+-	if i == len(propTable) || propTable[i].name != name {
+-		return 0, false
+-	}
+-	if a := propTable[i].alias; a != "" {
+-		return Lookup(a)
++	p, ok := propNames()[name]
++	if !ok {
++		if low := asciiLower(name); low != name {
++			p, ok = propNames()[low]
++		}
+ 	}
+-	return Prop(i + 1), true
++	return p, ok
+ }
+ 
++// propNames is the table by name, aliases as what they stand for: reading a
++// style in full asks for hundreds of names, which a search of the sorted table
++// is slow for.
++var propNames = sync.OnceValue(func() map[string]Prop {
++	m := make(map[string]Prop, len(propTable))
++	for i := range propTable {
++		m[propTable[i].name] = Prop(i + 1)
++	}
++	for i := range propTable {
++		a := propTable[i].alias
++		for n := 0; a != "" && n < 8; n++ {
++			j := sort.Search(len(propTable), func(i int) bool { return propTable[i].name >= a })
++			if j == len(propTable) || propTable[j].name != a {
++				delete(m, propTable[i].name)
++				break
++			}
++			m[propTable[i].name], a = Prop(j+1), propTable[j].alias
++		}
++	}
++	return m
++})
++
+ // mustProp is Lookup for names known to be in the table.
+ func mustProp(name string) Prop {
+ 	p, ok := Lookup(name)
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/internal/style/style.go onehtml/internal/style/style.go
+--- a/internal/style/style.go
++++ b/internal/style/style.go
+@@ -111,7 +111,7 @@
+ 	color      Color
+ 
+ 	mu    sync.Mutex
+-	cache map[Prop]string
++	cache propCache
+ 	// kwc holds, for the properties whose computed value can keep the keyword
+ 	// currentcolor (keywordForm), the form that children inherit; "" says there
+ 	// is none. It is read where the plain cache would give a colour already
+@@ -413,7 +413,7 @@
+ // getProp computes a property's value without cutting layer lists.
+ func (s *Style) getProp(p Prop) string {
+ 	s.mu.Lock()
+-	if v, ok := s.cache[p]; ok {
++	if v, ok := s.cache.get(p); ok {
+ 		s.mu.Unlock()
+ 		return v
+ 	}
+@@ -423,10 +423,7 @@
+ 		// Resolved when the style was built, with the monospace basis in it.
+ 		out = pxString(s.fontSize)
+ 		s.mu.Lock()
+-		if s.cache == nil {
+-			s.cache = make(map[Prop]string, 8)
+-		}
+-		s.cache[p] = out
++		s.cache.put(p, out)
+ 		s.mu.Unlock()
+ 		return out
+ 	}
+@@ -436,20 +433,14 @@
+ 		// the start delays.
+ 		out = s.GetProp(pAnimationDelayStart)
+ 		s.mu.Lock()
+-		if s.cache == nil {
+-			s.cache = make(map[Prop]string, 8)
+-		}
+-		s.cache[p] = out
++		s.cache.put(p, out)
+ 		s.mu.Unlock()
+ 		return out
+ 	}
+ 	if p.IsShorthand() {
+ 		out = s.shorthandString(p)
+ 		s.mu.Lock()
+-		if s.cache == nil {
+-			s.cache = make(map[Prop]string, 8)
+-		}
+-		s.cache[p] = out
++		s.cache.put(p, out)
+ 		s.mu.Unlock()
+ 		return out
+ 	}
+@@ -463,7 +454,7 @@
+ 	for {
+ 		if st != s {
+ 			st.mu.Lock()
+-			v, ok := st.cache[p]
++			v, ok := st.cache.get(p)
+ 			form, hasForm := st.kwc[p]
+ 			st.mu.Unlock()
+ 			if hasForm && form != "" {
+@@ -527,17 +518,11 @@
+ 			wout = strings.ReplaceAll(kwForm, "currentcolor", w.color.String())
+ 		}
+ 		w.mu.Lock()
+-		if w.cache == nil {
+-			w.cache = make(map[Prop]string, 8)
+-		}
+-		w.cache[p] = wout
++		w.cache.put(p, wout)
+ 		w.mu.Unlock()
+ 	}
+ 	s.mu.Lock()
+-	if s.cache == nil {
+-		s.cache = make(map[Prop]string, 8)
+-	}
+-	s.cache[p] = out
++	s.cache.put(p, out)
+ 	s.mu.Unlock()
+ 	if keepsKeyword(p) {
+ 		// Remember the form children inherit: this element's own value when
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/internal/style/vars.go onehtml/internal/style/vars.go
+--- a/internal/style/vars.go
++++ b/internal/style/vars.go
+@@ -4,6 +4,7 @@
+ 	"reflect"
+ 	"sort"
+ 	"strings"
++	"sync/atomic"
+ 
+ 	"recursiveai.org/go/onehtml/internal/css"
+ )
+@@ -15,6 +16,16 @@
+ 
+ type customSet struct {
+ 	vals map[string]string
++	// child is what a child that declares none of its own gets of this set
++	// where some are registered, under childCtx: the same for each of them, so
++	// it is made once and shared (a site with a thousand variables has its
++	// map copied for every element otherwise).
++	child atomic.Pointer[customChild]
++}
++
++type customChild struct {
++	ctx *Context
++	set *customSet
+ }
+ 
+ // Custom returns the computed value of a custom property ("--name"), or "" when
+@@ -57,6 +68,12 @@
+ 		inherited = s.parent.customs.vals
+ 	}
+ 	registered := s.ctx != nil && len(s.ctx.Registered) > 0
++	if registered && len(s.lastCustom) == 0 && s.parent != nil && s.parent.customs != nil {
++		if c := s.parent.customs.child.Load(); c != nil && c.ctx == s.ctx {
++			s.customs = c.set
++			return
++		}
++	}
+ 	if registered {
+ 		inherited = s.ctx.inheritable(inherited)
+ 	}
+@@ -70,7 +87,13 @@
+ 			vals[k] = v
+ 		}
+ 		s.applyRegistrations(vals, inherited)
+-		s.customs = &customSet{vals}
++		s.customs = &customSet{vals: vals}
++		// What a child of this one would get is this again: those that do not
++		// inherit are at their initial values already.
++		s.customs.child.Store(&customChild{s.ctx, s.customs})
++		if s.parent != nil && s.parent.customs != nil {
++			s.parent.customs.child.Store(&customChild{s.ctx, s.customs})
++		}
+ 		return
+ 	}
+ 	if len(s.lastCustom) == 0 {
+@@ -156,7 +179,7 @@
+ 	if registered {
+ 		s.applyRegistrations(vals, inherited)
+ 	}
+-	s.customs = &customSet{vals}
++	s.customs = &customSet{vals: vals}
+ }
+ 
+ // customInherits reports whether the custom property inherits by default: all

@@ -1,0 +1,86 @@
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/bmp_decode.go oneimage/bmp_decode.go
+--- a/bmp_decode.go
++++ b/bmp_decode.go
+@@ -128,7 +128,7 @@
+ 	if d.w == 0 || h == 0 {
+ 		return nil, bmpFormatErr("the bitmap has no pixels")
+ 	}
+-	if h > 1<<31 || d.w > 1<<31 {
++	if h > (1<<31-1) || int64(d.w) > (1<<31-1) {
+ 		return nil, &LimitError{Format: bmpName, Limit: "dimension", Value: max(h, int64(d.w)), Max: int64(lim.MaxDimension)}
+ 	}
+ 	d.h = int(h)
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/internal/vp8/segments.go oneimage/internal/vp8/segments.go
+--- a/internal/vp8/segments.go
++++ b/internal/vp8/segments.go
+@@ -1,5 +1,7 @@
+ package vp8
+ 
++import "math"
++
+ import "sort"
+ 
+ // assignSegments groups macroblocks by activity with a one-dimensional
+@@ -80,7 +82,7 @@
+ }
+ 
+ func nearest(centers []int, a int) int {
+-	best, bd := 0, 1<<62
++	best, bd := 0, math.MaxInt
+ 	for s, c := range centers {
+ 		d := a - c
+ 		if d < 0 {
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/tiff_encode.go oneimage/tiff_encode.go
+--- a/tiff_encode.go
++++ b/tiff_encode.go
+@@ -219,7 +219,7 @@
+ 		e.putOffset(patch, off)
+ 		patch = next
+ 	}
+-	if !o.BigTIFF && e.pos() > math.MaxUint32 {
++	if !o.BigTIFF && int64(e.pos()) > math.MaxUint32 {
+ 		return &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(e.pos()), Max: math.MaxUint32}
+ 	}
+ 	done := 0
+@@ -580,7 +580,7 @@
+ 		if big {
+ 			e.bo.PutUint64(e.buf[vf:], uint64(e.pos()))
+ 		} else {
+-			if e.pos() > math.MaxUint32 {
++			if int64(e.pos()) > math.MaxUint32 {
+ 				return 0, 0, &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(e.pos()), Max: math.MaxUint32}
+ 			}
+ 			e.bo.PutUint32(e.buf[vf:], uint32(e.pos()))
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/tiff_writer.go oneimage/tiff_writer.go
+--- a/tiff_writer.go
++++ b/tiff_writer.go
+@@ -297,7 +297,7 @@
+ 			}
+ 			t.end++
+ 		}
+-		if !t.e.o.BigTIFF && t.end > math.MaxUint32 {
++		if !t.e.o.BigTIFF && int64(t.end) > math.MaxUint32 {
+ 			return &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(t.end), Max: math.MaxUint32}
+ 		}
+ 	}
+@@ -320,7 +320,7 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	if !e.o.BigTIFF && e.pos() > math.MaxUint32 {
++	if !e.o.BigTIFF && int64(e.pos()) > math.MaxUint32 {
+ 		return &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(e.pos()), Max: math.MaxUint32}
+ 	}
+ 	if _, err := t.ws.Write(e.buf); err != nil {
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/webp_encode.go oneimage/webp_encode.go
+--- a/webp_encode.go
++++ b/webp_encode.go
+@@ -247,7 +247,7 @@
+ 		writeChunk(&out, ccXMP, meta.XMP)
+ 	}
+ 	b := out.Bytes()
+-	if len(b)-8 > 1<<32-2 {
++	if int64(len(b)-8) > 1<<32-2 {
+ 		return fmt.Errorf("%w: WebP file exceeds 4 GiB", ErrOperation)
+ 	}
+ 	binary.LittleEndian.PutUint32(b[4:], uint32(len(b)-8))
