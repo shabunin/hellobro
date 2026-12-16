@@ -95,27 +95,40 @@ for (const name in kinds) {
 events.CustomEvent.prototype.initCustomEvent = function (t, b, c, d) { this.initEvent(t, b, c); this.detail = d; };
 events.KeyboardEvent.prototype.getModifierState = events.MouseEvent.prototype.getModifierState = () => false;
 
+// The body's on… of these are the window's: <body onload="…">.
+const windows = new Set('afterprint beforeprint beforeunload blur error focus hashchange load message offline online pagehide pageshow popstate resize scroll storage unload'.split(' '));
+// A form, for with: its fields by their names too.
+const fieldsOf = form => new Proxy(form, {
+	has: (t, k) => typeof k === 'string' && (k in t || t[k] !== undefined),
+	get: (t, k) => { const v = typeof k === 'string' ? t[k] : undefined; return typeof v === 'function' ? v.bind(t) : v; },
+});
+const lent = (o, type) => windows.has(type) && o !== window && o === doc.body;
 const handler = (o, type) => { // on…, as a property, or an attribute
+	if (lent(o, type)) o = window;
 	const h = o[HANDLERS];
-	if (h && type in h) return h[type];
-	if (o instanceof Element) {
-		const src = o.getAttribute('on' + type);
-		if (src) {
-			let f = null;
-			try { f = new Function('event', src); } catch (e) { report(e); }
-			if (!o[HANDLERS]) hide(o, HANDLERS, {});
-			o[HANDLERS][type] = f;
-			return f;
+	if (h && type in h && !h[type].src) return h[type].f;
+	const el = o === window ? windows.has(type) && doc.body : o;
+	const src = el && el instanceof Element && el.getAttribute('on' + type);
+	if (!src) return null;
+	if (h && h[type] && h[type].src === src) return h[type].f;
+	let f = null; // what's the element's, its form's and the document's goes by its bare name there
+	try {
+		if (o === window) f = new Function('event', src);
+		else {
+			const g = new Function('form', 'event', 'with (document) with (form) with (this) {' + src + '\n}');
+			f = function (e) { return g.call(this, this.form ? fieldsOf(this.form) : {}, e); };
 		}
-	}
-	return null;
+	} catch (e) { report(e); }
+	if (!h) hide(o, HANDLERS, {});
+	o[HANDLERS][type] = { f, src };
+	return f;
 };
 
 const hear = (o, e, phase) => {
 	e.currentTarget = o;
 	e.eventPhase = phase;
 	if (phase !== 1) { // most were there before any listener
-		const f = handler(o, e.type);
+		const f = lent(o, e.type) ? null : handler(o, e.type);
 		if (typeof f === 'function') try {
 			if (f.call(o, e) === false) e.preventDefault();
 		} catch (err) { report(err); }
@@ -185,7 +198,7 @@ const onNames = 'abort animationend beforeinput beforeunload blur cancel change 
 const ons = (o, names) => {
 	for (const n of names) Object.defineProperty(o, 'on' + n, {
 		get() { return handler(this || window, n); },
-		set(f) { const t = this || window; if (!t[HANDLERS]) hide(t, HANDLERS, {}); t[HANDLERS][n] = typeof f === 'function' || f && typeof f === 'object' ? f : null; },
+		set(f) { const t = !this || lent(this, n) ? window : this; if (!t[HANDLERS]) hide(t, HANDLERS, {}); t[HANDLERS][n] = { f: typeof f === 'function' || f && typeof f === 'object' ? f : null }; },
 		enumerable: true, configurable: true,
 	});
 };
@@ -267,8 +280,13 @@ NodeList.prototype[Symbol.iterator] = HTMLCollection.prototype[Symbol.iterator] 
 
 class DOMException extends Error {
 	constructor(message, name) { super(message); hide(this, 'name', name || 'Error'); }
-	get code() { return { NotFoundError: 8, SyntaxError: 12, InvalidStateError: 11, AbortError: 20, HierarchyRequestError: 3, SecurityError: 18, QuotaExceededError: 22 }[this.name] || 0; }
+	get code() { const n = codes[this.name]; return n ? DOMException[n] : 0; }
 }
+const codes = {};
+'INDEX_SIZE_ERR DOMSTRING_SIZE_ERR HIERARCHY_REQUEST_ERR WRONG_DOCUMENT_ERR INVALID_CHARACTER_ERR NO_DATA_ALLOWED_ERR NO_MODIFICATION_ALLOWED_ERR NOT_FOUND_ERR NOT_SUPPORTED_ERR INUSE_ATTRIBUTE_ERR INVALID_STATE_ERR SYNTAX_ERR INVALID_MODIFICATION_ERR NAMESPACE_ERR INVALID_ACCESS_ERR VALIDATION_ERR TYPE_MISMATCH_ERR SECURITY_ERR NETWORK_ERR ABORT_ERR URL_MISMATCH_ERR QUOTA_EXCEEDED_ERR TIMEOUT_ERR INVALID_NODE_TYPE_ERR DATA_CLONE_ERR'.split(' ').forEach((n, i) => {
+	DOMException[n] = DOMException.prototype[n] = i + 1;
+	codes[n.slice(0, -4).toLowerCase().replace(/(?:^|_)(.)/g, (_, c) => c.toUpperCase()).replace('Inuse', 'InUse').replace(/^Url/, 'URL') + 'Error'] = n;
+});
 Object.assign(window, { Node, NodeList, HTMLCollection, DOMException });
 
 // What Go calls.
@@ -1291,4 +1309,20 @@ Object.defineProperty(window, '__ready', { value: 'loading', writable: true, enu
 for (const n of onNames.concat('unhandledrejection', 'rejectionhandled', 'storage', 'messageerror', 'languagechange')) if (n !== 'error') ons(window, [n]);
 window.onerror = null;
 try { Object.setPrototypeOf(window, Window.prototype); } catch (_) {}
+
+// What's found by its name, if nothing else is called so: a form's fields
+// (form.q), the document's forms and pictures (document.login). Proxies far
+// up their prototypes, so only what's missing comes to them.
+const byName = (proto, find) => Object.setPrototypeOf(proto, new Proxy(Object.create(Object.getPrototypeOf(proto)), {
+	get: (t, k, o) => typeof k !== 'string' || k in t ? Reflect.get(t, k, o) : find(o, k),
+}));
+byName(classes.HTMLFormElement.prototype, (form, k) => {
+	if (!form.elements || form === classes.HTMLFormElement.prototype) return;
+	const l = form.elements.filter(e => e.name === k || e.id === k);
+	return l.length > 1 ? l : l[0];
+});
+byName(Document.prototype, (d, k) => {
+	if (d !== doc) return;
+	for (const l of [doc.forms, doc.images]) for (const e of l) if (e.getAttribute('name') === k) return e;
+});
 })

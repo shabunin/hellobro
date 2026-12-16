@@ -73,6 +73,7 @@ type webPic struct {
 
 type webLoad struct {
 	addr   string
+	typed  string // as it was typed, if it was
 	page   int
 	cancel func()
 }
@@ -124,6 +125,16 @@ func (s *webStop) leave() {
 // get gets addr for stop at (webPush: a new one after that shown).
 func (w *webWin) get(a *bro, addr string, at int) { w.getFrom(a, addr, at, 0, nil) }
 
+// getTyped gets what somebody typed: an address, or words to look for.
+func (w *webWin) getTyped(a *bro, line string) {
+	if addr := web.Address(line); addr != "" {
+		w.get(a, addr, webPush)
+		if w.load != nil {
+			w.load.typed = line
+		}
+	}
+}
+
 // getFrom gets it after hops of being sent on, with what a form sends.
 func (w *webWin) getFrom(a *bro, addr string, at, hops int, post *web.Post) {
 	if w.load != nil {
@@ -173,6 +184,12 @@ func (w *webWin) got(a *bro, load *webLoad, pg host.Opened, at, hops int, err er
 	w.load = nil
 	defer w.tidy(a)
 	if err != nil {
+		if to := web.Plain(load.typed, load.addr, err); to != "" {
+			log.Printf("web: %v: by http, then", err)
+			a.Notify("no https there that works: this is http, which others can read")
+			w.get(a, to, at)
+			return
+		}
 		if !errors.Is(err, context.Canceled) {
 			log.Printf("web: %v", err)
 			w.failed = load.addr

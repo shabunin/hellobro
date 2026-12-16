@@ -971,7 +971,8 @@ let them (**s**): many sites' pages are made by them.
   text and pictures, which need no Wi-Fi.
 - Tap the address, or press o, and type: a site (`go.dev/doc`), a file
   (`/mnt/onboard/docs/index.html`), or words, which are looked for on
-  DuckDuckGo.
+  DuckDuckGo. A site typed without `https://` that has none is got by
+  http, and it says so.
 - Tap a link to follow it. Elsewhere, the left third goes a screenful
   back, the rest one on; a swipe across does too. A wide window shows two
   pages side by side.

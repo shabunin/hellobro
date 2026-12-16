@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -205,6 +206,25 @@ func TestAddress(t *testing.T) {
 	} {
 		if got := Address(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPlain(t *testing.T) {
+	cert := errors.New("tls: failed to verify certificate: x509: certificate is not valid for any names")
+	for _, c := range []struct {
+		line string
+		err  error
+		want string
+	}{
+		{"acid3.acidtests.org/x", cert, "http://acid3.acidtests.org/x"},
+		{"x.org", errors.New("dial tcp: connect: connection refused"), "http://x.org"},
+		{"x.org", errors.New("no such host"), ""},
+		{"https://x.org", cert, ""}, // as asked for
+		{"some words", cert, ""},    // the search has it
+	} {
+		if got := Plain(c.line, Address(c.line), c.err); got != c.want {
+			t.Errorf("%q, %v: %q, want %q", c.line, c.err, got, c.want)
 		}
 	}
 }

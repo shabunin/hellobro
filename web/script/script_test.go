@@ -87,6 +87,12 @@ const here = "https://x.org/dir/page.html?q=1#frag"
 // Each case's script says what it found with out(), a line each.
 func TestAPI(t *testing.T) {
 	for _, c := range []struct{ name, html, js, want string }{
+		{"the body's handlers are the window's", `<body onload="out('loaded', this === window, event.type) /* a remark */ " onclick="out('tapped', this === document.body) // and one"><form name=f><input name=q value=v><button type=button onclick="out(q.value, name, title)" name=b>x</button></form>`, `
+			out(typeof window.onload, window.onload === document.body.onload, typeof window.onclick);
+			document.title = 'T';
+			document.querySelector('button').click();
+			document.body.onresize = () => out('resized'); dispatchEvent(new Event('resize'));`,
+			"function true object\nv b \ntapped true\nresized\nloaded true load"},
 		{"the tree", `<div id=a class="x y"><p>one</p><p>two</p></div>`, `
 			const a = document.getElementById('a');
 			out(a.children.length, a.firstElementChild.textContent, a.nodeName, a.className, a.parentNode === document.body);
@@ -97,6 +103,11 @@ func TestAPI(t *testing.T) {
 			out(a instanceof HTMLDivElement, a instanceof HTMLElement, a instanceof Node, Object.prototype.toString.call(a));
 			try { a.appendChild(a) } catch (e) { out(e.name) }`,
 			"2 one DIV x y true\n3 true two true\n3 4\n<p>two</p>bare text\ntrue true true [object HTMLDivElement]\nHierarchyRequestError"},
+		{"by its name", `<form name=login action=/in><input name=q value=v><input type=radio name=r value=1><input type=radio name=r value=2 checked></form><img name=pic>`, `
+			const f = document.login; out(f === document.forms[0], f.q.value, f.r.length, f.nothing, f.action.slice(-3), document.pic.localName, document.nothing);
+			f.q.value = 'w'; out(new FormData(f).get('q'), f instanceof HTMLElement, f instanceof HTMLFormElement, document instanceof Node);
+			try { f.appendChild(document.body) } catch (e) { out(e.code === DOMException.HIERARCHY_REQUEST_ERR, e.INVALID_NODE_TYPE_ERR, new DOMException('', 'InvalidNodeTypeError').code) }`,
+			"true v 2  /in img \nw true true true\ntrue 24 24"},
 		{"selectors", `<ul><li class=a>1<li class="a b" data-k=v>2<li>3</ul>`, `
 			out([...document.querySelectorAll('li.a')].map(e => e.textContent).join());
 			out(document.querySelector('ul > li:not(.a)').textContent, document.querySelector('[data-k="v"]').matches('li:nth-child(2)'));

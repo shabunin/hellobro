@@ -121,7 +121,8 @@ isn't in the log, as that's copied about: `HELLOBRO_WEB_CONSOLE=1` puts it
 there, `:console` shows it.
 
 To try a site on the PC there's the harness, or `web/host` from a small
-program. What's known not to work: IndexedDB, canvas, workers, WebSockets,
+program. What's known not to work: pages in pages (iframes; with them half
+of Acid3, which comes to 49 of 100), IndexedDB, canvas, workers, WebSockets,
 scripts over 8 MB (Bluesky's), and GitHub's pages are too much memory.
 
 To come, maybe: tables in columns, SVGs in a book's way, PDFs opened in the

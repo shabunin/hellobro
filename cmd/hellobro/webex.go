@@ -14,9 +14,7 @@ import (
 func (w *webWin) exCmds(a *bro) []exCmd {
 	return []exCmd{
 		{"open o", "address, or words", "go to an address, or look for the words", func(arg string) error {
-			if addr := web.Address(arg); addr != "" {
-				w.get(a, addr, webPush)
-			}
+			w.getTyped(a, arg)
 			return nil
 		}},
 		{"page p", "N or N%", "go to page N of it, or that far in", func(arg string) error {
@@ -94,7 +92,7 @@ func (w *webWin) exOpen(a *bro, text string) {
 func (w *webWin) exDo(a *bro, line string) {
 	cmds := w.exCmds(a)
 	if _, _, err := exFind(cmds, line); err != nil && web.LooksLikeAddress(line) {
-		w.get(a, web.Address(line), webPush)
+		w.getTyped(a, line)
 		return
 	}
 	a.exRun(cmds, line, func(text string) { w.exOpen(a, text) })

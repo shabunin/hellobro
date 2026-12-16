@@ -322,6 +322,22 @@ func Address(s string) string {
 	return search + url.QueryEscape(s)
 }
 
+// Plain is addr, typed as line, by http, if it's to be tried so once https
+// failed with err: nobody said https, and the site has none that works. ""
+// if not.
+func Plain(line, addr string, err error) string {
+	rest, ok := strings.CutPrefix(addr, "https://")
+	if !ok || strings.Contains(line, "://") || !LooksLikeAddress(strings.TrimSpace(line)) {
+		return ""
+	}
+	for _, why := range []string{"x509: ", "tls: ", "connection refused"} {
+		if strings.Contains(err.Error(), why) {
+			return "http://" + rest
+		}
+	}
+	return ""
+}
+
 func knownScheme(s string) bool {
 	return s == "http" || s == "https" || s == "file" || s == "about"
 }
