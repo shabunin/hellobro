@@ -77,6 +77,7 @@ type Block struct {
 	Above  float32 // space above it, ems
 	Bullet string  // a list item's mark
 	Float  Float   // a picture: text goes beside it
+	Link   string  // a picture: a link it's in, as a Span's (package web)
 }
 
 // Float is where a picture floats: the text goes by it on the other side.

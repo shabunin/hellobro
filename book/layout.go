@@ -48,7 +48,7 @@ type Item struct {
 	Text  string // text: what; a picture: its Src
 	Style Style
 	Px    int    // text: its size
-	Link  string // text: the link it's in (Span's)
+	Link  string // the link it's in (Span's; a picture's, its Block's)
 	Note  bool   // the link is a note's: it says so, or it's raised
 }
 
@@ -239,7 +239,7 @@ func (l *layout) picture(b *Block, i int) {
 		if b.Float == FloatRight {
 			x = l.s.W - w
 		}
-		l.page.Items = append(l.page.Items, Item{Kind: ItemPicture, X: x, Y: l.y, W: w, H: h, Text: b.Src})
+		l.page.Items = append(l.page.Items, Item{Kind: ItemPicture, X: x, Y: l.y, W: w, H: h, Text: b.Src, Link: b.Link})
 		l.fl.bottom, l.fl.w, l.fl.side = l.y+h, w+l.s.Px/2, b.Float
 		l.placed = true
 		return
@@ -257,7 +257,7 @@ func (l *layout) picture(b *Block, i int) {
 	if !l.placed {
 		l.page.Start = Pos{i, 0}
 	}
-	l.page.Items = append(l.page.Items, Item{Kind: ItemPicture, X: (l.s.W - w) / 2, Y: l.y, W: w, H: h, Text: b.Src})
+	l.page.Items = append(l.page.Items, Item{Kind: ItemPicture, X: (l.s.W - w) / 2, Y: l.y, W: w, H: h, Text: b.Src, Link: b.Link})
 	l.y += h
 	l.placed = true
 }
