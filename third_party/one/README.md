@@ -23,7 +23,10 @@ accessibility, the command). What's changed is in `patches/`, written by
 - **onerender**: `::marker`, `::before` and `::after` that can't show have
   no styles worked out; `raster.Options.FlatShadows`, a hairline for a
   blurred shadow, as e-ink makes a smear of it and it was most of the
-  drawing; only the Liberation fonts in `defaultfonts`.
+  drawing; only the Liberation fonts in `defaultfonts`; `Options.Stopped`
+  ends a layout nobody wants any more; `Page.HitMap` finds what's at many
+  places with the page gone through once; no notes are kept of invalid
+  declarations.
 
 The changes give the same pixels as the published ones (seven sites
 compared, before the shadows), and their tests were run on them whole, with

@@ -54,6 +54,10 @@ type Look struct {
 	h    int // the page's height, pixels
 	list onerender.DisplayList
 	buf  *image.NRGBA
+
+	at     func(x, y float64) onerender.NodeID // what's at a place in the window, scrolled to atY
+	atY    float64
+	atDone func()
 }
 
 func fonts() *onerender.Fonts {
@@ -67,7 +71,14 @@ func fonts() *onerender.Fonts {
 const userSheet = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }`
 
 // New lays markup, a page written out, out.
-func New(ctx context.Context, markup []byte, o Options) (*Look, error) {
+func New(ctx context.Context, markup []byte, o Options) (look *Look, err error) {
+	defer func() {
+		if x := recover(); x == onerender.ErrStopped {
+			look, err = nil, ctx.Err()
+		} else if x != nil {
+			panic(x)
+		}
+	}()
 	if o.W <= 0 || o.H <= 0 {
 		return nil, errors.New("no room to show the page in")
 	}
@@ -82,6 +93,7 @@ func New(ctx context.Context, markup []byte, o Options) (*Look, error) {
 	opts := onerender.Options{
 		Width: float64(o.W) / o.Zoom, Height: float64(o.H) / o.Zoom, DevicePixelRatio: o.Zoom,
 		BaseURL: o.Base, Fonts: fonts(), ReducedMotion: true, Scripting: o.Script,
+		Stopped: func() bool { return ctx.Err() != nil },
 		Resources: func(addr string) ([]byte, bool) {
 			if ctx.Err() != nil || o.Bytes == nil {
 				return nil, false
@@ -169,6 +181,22 @@ func (l *Look) scroll(y int) int {
 	return y
 }
 
+// hit is the element at x, y in the window, CSS's pixels. Finding what's
+// where means going through the whole page: it's done once for a place
+// scrolled to.
+func (l *Look) hit(x, y float64) onerender.NodeID {
+	_, at := l.pg.ScrollOffset(l.root)
+	if l.at != nil && l.atY != at {
+		l.atDone()
+		l.at = nil
+	}
+	if l.at == nil {
+		l.at, l.atDone = l.pg.HitMap()
+		l.atY = at
+	}
+	return l.at(x, y)
+}
+
 // Draw is the windowful from y on, in grays.
 func (l *Look) Draw(ctx context.Context, y int) (*image.Gray, error) {
 	l.scroll(y)
@@ -202,7 +230,7 @@ func (l *Look) Draw(ctx context.Context, y int) (*image.Gray, error) {
 func (l *Look) Hit(y int, p image.Point) int {
 	l.scroll(y)
 	t := l.pg.Tree()
-	for n := l.pg.ElementFromPoint((float64(p.X)+0.5)/l.o.Zoom, (float64(p.Y)+0.5)/l.o.Zoom); n != onerender.NoNode; n = t.Parent(n) {
+	for n := l.hit((float64(p.X)+0.5)/l.o.Zoom, (float64(p.Y)+0.5)/l.o.Zoom); n != onerender.NoNode; n = t.Parent(n) {
 		if id := l.number(n); id > 0 {
 			return id
 		}
@@ -267,7 +295,7 @@ func (l *Look) Spots(y int) []Spot {
 // or under another thing, isn't to be tapped.
 func (l *Look) onTop(n onerender.NodeID, r image.Rectangle) bool {
 	c := r.Min.Add(r.Max).Div(2)
-	at := l.pg.ElementFromPoint(float64(c.X)/l.o.Zoom, float64(c.Y)/l.o.Zoom)
+	at := l.hit(float64(c.X)/l.o.Zoom, float64(c.Y)/l.o.Zoom)
 	t := l.pg.Tree()
 	for m := at; m != onerender.NoNode; m = t.Parent(m) {
 		if m == n {
@@ -370,7 +398,7 @@ func (l *Look) Bar(y int) int {
 	}
 	t, bar := l.pg.Tree(), 0
 	for range 3 { // one under another
-		n := l.pg.ElementFromPoint(float64(l.o.W)/2/l.o.Zoom, (float64(bar)+2)/l.o.Zoom)
+		n := l.hit(float64(l.o.W)/2/l.o.Zoom, (float64(bar)+2)/l.o.Zoom)
 		was := bar
 		for ; n != onerender.NoNode && n != l.root; n = t.Parent(n) {
 			if v, _ := l.pg.ResolvedValue(n, "", "position"); v != "fixed" && v != "sticky" {

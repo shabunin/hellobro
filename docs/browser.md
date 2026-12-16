@@ -32,6 +32,12 @@ links, `<details>` and scripts are the page's, in both ways.
   layout asks for them one by one (`web/host/parts.go`). It waits 15 s
   for sheets, 5 for pictures, 4 for the rest; those that come later have it laid out
   again (`host.More`).
+- A big page's windowful is shown early: its start, up to a little after
+  the place wanted, is laid out by itself (`Page.MarkupTop`,
+  `Server.early`), and the whole page after it. pkg.go.dev's `net/http`
+  takes a quarter of the work so.
+- A layout goes on when the page is shown as a book meanwhile, and is done
+  before a change by a script has it done again; leaving the page stops it.
 - The next screenful starts with the line the last one cut, under the
   site's own bar if it has one that stays (`Look.Next`, `Look.Bar`). It's
   drawn ahead; the last four are kept.

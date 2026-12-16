@@ -167,9 +167,6 @@ func (p *Page) markViewportIslands() {
 // styleOf returns the typed style of element n, whose styled parent is
 // parent, from its computed style cs.
 func (p *Page) styleOf(n onehtml.Node, cs *onehtml.ComputedStyle, parent NodeID) *Style {
-	if p.invDep {
-		p.noteInvalidDeclarations(n, cs)
-	}
 	idx := n.Index()
 	cid, tmpl, own := p.classOf(n, cs)
 	share := own == nil && len(p.fontScopes) == 0 && p.finalKey(n, cid, parent)
@@ -498,6 +495,9 @@ func (p *Page) growDOM(idx int) {
 
 // newStyledElement creates the styled node of a DOM element that has none.
 func (p *Page) newStyledElement(n onehtml.Node, parent NodeID) NodeID {
+	if p.opts.Stopped != nil && p.opts.Stopped() {
+		panic(ErrStopped)
+	}
 	t := p.tree
 	var st *Style
 	idx := n.Index()

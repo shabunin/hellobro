@@ -71,6 +71,10 @@ type Options struct {
 	// fallback content in its place, as a browser with scripting disabled
 	// does (HTML Standard section 15.4.1).
 	Scripting bool
+	// Stopped, when set, is asked before each element's styles are worked
+	// out: true, and LoadDocument panics with [ErrStopped], the page being
+	// no good any more.
+	Stopped func() bool
 }
 
 // Resolver returns the bytes a url names: an image, a style sheet or a web
@@ -282,6 +286,9 @@ func (p *Page) Tree() *Tree { return p.tree }
 
 // Viewport returns the viewport size.
 func (p *Page) Viewport() (w, h float64) { return p.opts.Width, p.opts.Height }
+
+// ErrStopped is what a page stopped halfway panics with.
+var ErrStopped = errors.New("onerender: stopped")
 
 // ErrNoRoot is returned by operations that need a loaded document.
 var ErrNoRoot = errors.New("onerender: the page has no root element")

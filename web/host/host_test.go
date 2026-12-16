@@ -258,3 +258,37 @@ func TestScripts(t *testing.T) {
 	says("/")
 	h.Shut(1)
 }
+
+// A big page's windowful comes early, the same as it is when all of the
+// page is laid out; a small one's is all there is.
+func TestEarly(t *testing.T) {
+	menu := "<nav>" + strings.Repeat(`<a href=/x hidden>menu</a>`, 3000) + "</nav>"
+	text := strings.Repeat("<p>Some words, and <a href=/two>a link</a>, and then some more of them.</p>", 4000)
+	srv := site(t, map[string]string{
+		"/big":   "<style>main { width: 300px }</style>" + menu + "<main><h1>Big</h1>" + text + "</main>",
+		"/small": "<main><h1>Small</h1><p>A few words.</p></main>",
+	})
+	h, _ := serve(t)
+	ctx := context.Background()
+	look := func(id int, at string, first bool) *View {
+		t.Helper()
+		if _, err := h.Open(ctx, OpenArgs{ID: id, Addr: srv.URL + at}); err != nil {
+			t.Fatal(err)
+		}
+		v, err := h.Look(ctx, id, LookArgs{W: 400, H: 300, Zoom: 1, First: first})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	early, all := look(1, "/big", true), look(2, "/big", false)
+	if !early.Partial || all.Partial || early.Height >= all.Height {
+		t.Errorf("early: partial %v, %d high; all of it: %v, %d", early.Partial, early.Height, all.Partial, all.Height)
+	}
+	if !bytes.Equal(early.Pix, all.Pix) || len(early.Spots) == 0 || len(early.Spots) != len(all.Spots) {
+		t.Errorf("not the same windowful: %d and %d links", len(early.Spots), len(all.Spots))
+	}
+	if v := look(3, "/small", true); v.Partial {
+		t.Error("a small page isn't all there")
+	}
+}

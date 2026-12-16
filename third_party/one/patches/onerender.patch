@@ -117,10 +117,64 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/generated_content.g
  	if v > lim {
  		return lim
  	}
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/hit.go onerender/hit.go
+--- a/hit.go
++++ b/hit.go
+@@ -136,6 +136,29 @@
+ 	return ids
+ }
+ 
++// HitMap finds the topmost element at points, as ElementFromPoint does, with
++// the page gone through once for all of them. It's good till the page is
++// scrolled, changed or laid out anew; done gives its memory back.
++func (p *Page) HitMap() (at func(x, y float64) NodeID, done func()) {
++	p.Layout()
++	if p.root == nil {
++		return func(x, y float64) NodeID { return NoNode }, func() {}
++	}
++	w := p.hit.get(p)
++	w.buildContext(p.root, 0, 0, identityAffine, nil, &w.list.items, nil)
++	return func(x, y float64) NodeID {
++		if x < 0 || y < 0 || math.Round(x) >= p.opts.Width || math.Round(y) >= p.opts.Height {
++			return NoNode
++		}
++		for i := len(w.list.items) - 1; i >= 0; i-- {
++			if it := &w.list.items[i]; !it.skip && it.node != NoNode && w.hits(it, x, y) {
++				return it.node
++			}
++		}
++		return p.tree.root
++	}, func() { p.hit.put(w) }
++}
++
+ // hitScan builds the hit items and collects the elements under the point,
+ // topmost first; with first set it stops at the first. The walk is returned
+ // so its scratch memory can go back to the pool.
 diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page.go onerender/page.go
 --- a/page.go
 +++ b/page.go
-@@ -838,7 +838,20 @@
+@@ -71,6 +71,10 @@
+ 	// fallback content in its place, as a browser with scripting disabled
+ 	// does (HTML Standard section 15.4.1).
+ 	Scripting bool
++	// Stopped, when set, is asked before each element's styles are worked
++	// out: true, and LoadDocument panics with [ErrStopped], the page being
++	// no good any more.
++	Stopped func() bool
+ }
+ 
+ // Resolver returns the bytes a url names: an image, a style sheet or a web
+@@ -283,6 +287,9 @@
+ // Viewport returns the viewport size.
+ func (p *Page) Viewport() (w, h float64) { return p.opts.Width, p.opts.Height }
+ 
++// ErrStopped is what a page stopped halfway panics with.
++var ErrStopped = errors.New("onerender: stopped")
++
+ // ErrNoRoot is returned by operations that need a loaded document.
+ var ErrNoRoot = errors.New("onerender: the page has no root element")
+ 
+@@ -838,7 +845,20 @@
  		}
  		var ps *Style
  		var pcs *onehtml.ComputedStyle
@@ -142,6 +196,29 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page.go onerender/p
  			pcs = cs
  			ps = ComputedFrom(cs, p.opts.DevicePixelRatio)
  			// A generated box is in the language of its originating element
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page_sync.go onerender/page_sync.go
+--- a/page_sync.go
++++ b/page_sync.go
+@@ -167,9 +167,6 @@
+ // styleOf returns the typed style of element n, whose styled parent is
+ // parent, from its computed style cs.
+ func (p *Page) styleOf(n onehtml.Node, cs *onehtml.ComputedStyle, parent NodeID) *Style {
+-	if p.invDep {
+-		p.noteInvalidDeclarations(n, cs)
+-	}
+ 	idx := n.Index()
+ 	cid, tmpl, own := p.classOf(n, cs)
+ 	share := own == nil && len(p.fontScopes) == 0 && p.finalKey(n, cid, parent)
+@@ -498,6 +495,9 @@
+ 
+ // newStyledElement creates the styled node of a DOM element that has none.
+ func (p *Page) newStyledElement(n onehtml.Node, parent NodeID) NodeID {
++	if p.opts.Stopped != nil && p.opts.Stopped() {
++		panic(ErrStopped)
++	}
+ 	t := p.tree
+ 	var st *Style
+ 	idx := n.Index()
 diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/raster/raster.go onerender/raster/raster.go
 --- a/raster/raster.go
 +++ b/raster/raster.go

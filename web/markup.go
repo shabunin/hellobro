@@ -33,17 +33,38 @@ var attrEscape = strings.NewReplacer("&", "&amp;", "\"", "&quot;", "\u00a0", "&n
 func (p *Page) Markup() []byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	var b bytes.Buffer
+	var b markup
 	p.write(&b, p.doc, 0)
 	return b.Bytes()
 }
 
+// MarkupTop is the page's start: its head, and most bytes of its body, from
+// the start or, if there's an element numbered to, past that.
+func (p *Page) MarkupTop(most, to int) []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b := markup{most: most, to: to}
+	p.write(&b, p.doc, 0)
+	return b.Bytes()
+}
+
+// markup is what's written, and where to stop, if somewhere.
+type markup struct {
+	bytes.Buffer
+	most, from, to int
+}
+
+// full says if what's left is to be left out.
+func (b *markup) full() bool {
+	return b.most > 0 && b.from > 0 && b.to == 0 && b.Len()-b.from > b.most
+}
+
 // write walks without recursion, but into shadows: a tree may be as deep as
 // its writer liked.
-func (p *Page) write(b *bytes.Buffer, root *html.Node, deep int) {
+func (p *Page) write(b *markup, root *html.Node, deep int) {
 	n := root
 	for {
-		in := p.open(b, n)
+		in := !b.full() && p.open(b, n)
 		if s := p.shadows[n]; s != nil && in && deep < 50 {
 			b.WriteString(`<template shadowrootmode="open">`)
 			p.write(b, s, deep+1)
@@ -55,7 +76,7 @@ func (p *Page) write(b *bytes.Buffer, root *html.Node, deep int) {
 		}
 		for {
 			if in {
-				shut(b, n)
+				shut(&b.Buffer, n)
 			}
 			if n == root {
 				return
@@ -71,7 +92,7 @@ func (p *Page) write(b *bytes.Buffer, root *html.Node, deep int) {
 
 // open writes n up to what's in it; false if that's not to be written, nor
 // its end.
-func (p *Page) open(b *bytes.Buffer, n *html.Node) bool {
+func (p *Page) open(b *markup, n *html.Node) bool {
 	switch n.Type {
 	case html.TextNode:
 		if n.Parent != nil && rawText[n.Parent.DataAtom] && n.Parent.Namespace == "" {
@@ -113,8 +134,15 @@ func (p *Page) open(b *bytes.Buffer, n *html.Node) bool {
 	b.WriteByte('<')
 	b.WriteString(n.Data)
 	b.WriteString(" " + NumberAttr + `="`)
-	b.WriteString(strconv.Itoa(p.id(n)))
+	id := p.id(n)
+	b.WriteString(strconv.Itoa(id))
 	b.WriteByte('"')
+	if n.DataAtom == atom.Body && b.from == 0 || id == b.to {
+		b.from = b.Len()
+	}
+	if id == b.to {
+		b.to = 0
+	}
 	for _, a := range n.Attr {
 		if strings.ContainsAny(a.Key, " \t\n\f\r/>\"'=") || a.Key == "" || a.Key == NumberAttr {
 			continue

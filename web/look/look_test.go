@@ -178,3 +178,20 @@ func BenchmarkDraw(b *testing.B) {
 		}
 	}
 }
+
+// A layout that's not wanted any more stops, wherever it is.
+func TestStopped(t *testing.T) {
+	u, _ := url.Parse("https://x.org/a")
+	p, err := web.Parse(u, strings.NewReader("<link rel=stylesheet href=s.css>"+strings.Repeat("<p>words", 1000)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	l, err := New(ctx, p.Markup(), Options{W: 400, H: 300, Zoom: 1, Bytes: func(string) ([]byte, bool) {
+		stop() // while it's at its sheets
+		return nil, false
+	}})
+	if l != nil || err != context.Canceled {
+		t.Errorf("%v, %v", l, err)
+	}
+}

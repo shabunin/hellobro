@@ -980,7 +980,9 @@ let them (**s**): many sites' pages are made by them.
   menus round it; if something's missing, look there.
 - The button after it (or v) shows pages **as their sites have them**, and
   back as a book, at the same place. It takes the Kobo a few seconds a
-  page, more for a heavy one; the next screenful is drawn ahead. Links
+  page. Of a big one the first screenful comes early, and the rest (… on
+  the bar) may take half a minute: you can read it as a book meanwhile.
+  The next screenful is drawn ahead. Links
   and taps work as in a book; + and − are its zoom then. Pages open the
   way the last was shown.
 - A **+** before a line opens what's folded there.

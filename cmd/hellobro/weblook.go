@@ -36,6 +36,7 @@ type webLook struct {
 	turns int    // asked for meanwhile
 	spot  int    // the element Tab went to
 	more  int    // how often pictures came late
+	left  bool   // it's shown as a book meanwhile
 }
 
 // lookSpec is all that the look of a page depends on.
@@ -88,7 +89,11 @@ func (w *webWin) setSite(a *bro, site bool) {
 		return
 	}
 	w.site = site
-	w.lookStop()
+	if w.look.doing != nil && w.look.doing.page == w.stop().page { // it may take long, and be wanted again: it goes on
+		w.look.left, w.look.view, w.look.turns = true, nil, 0
+	} else {
+		w.lookStop()
+	}
 	w.focus, w.shown, w.turns = "", false, bookFlashEvery
 	if s := w.stop(); s != nil && !site && w.flow != nil && w.laid.page == s.page && s.page != 0 {
 		w.findPlace()
@@ -113,6 +118,9 @@ func (w *webWin) lookLay(a *bro) {
 	if w.look.view != nil && w.look.of == want && s.frag == "" || w.look.doing != nil && *w.look.doing == want {
 		return
 	}
+	if d := w.look.doing; d != nil && w.look.there && d.page == want.page && d.size == want.size && d.zoom == want.zoom {
+		return // a script or a late picture changed the page: begun again each time, it might never be done
+	}
 	args := host.LookArgs{W: want.size.X, H: want.size.Y, Zoom: float64(want.zoom) / 100, Frag: s.frag, Part: s.part}
 	if len(s.node) > 0 {
 		args.Nodes = s.node
@@ -123,8 +131,31 @@ func (w *webWin) lookLay(a *bro) {
 			args.Y = 0
 		}
 	}
-	w.lookDo(a, want, func(ctx context.Context, h *host.Host) (*host.View, error) { return h.Look(ctx, s.page, args) })
+	first := w.look.view == nil
+	w.lookDo(a, want, func(ctx context.Context, h *host.Host) (*host.View, error) {
+		if args := args; first {
+			args.First = true
+			v, err := h.Look(ctx, s.page, args)
+			if err != nil || !v.Partial {
+				return v, err
+			}
+			a.Do(func() { w.lookEarly(a, s, want, v) })
+		}
+		return h.Look(ctx, s.page, args)
+	})
 	w.look.there = true
+}
+
+// lookEarly shows v, of a page still being laid out.
+func (w *webWin) lookEarly(a *bro, s *webStop, want lookSpec, v *host.View) {
+	if w.gone || w.look.left || w.look.view != nil || w.stop() != s || w.look.doing == nil || *w.look.doing != want {
+		return
+	}
+	w.look.view, w.look.of = v, want
+	if a.shows(w) {
+		w.shown = false
+		w.draw(a)
+	}
 }
 
 // lookDo has the process make a view, and shows it when it's there.
@@ -138,7 +169,7 @@ func (w *webWin) lookDo(a *bro, want lookSpec, do func(context.Context, *host.Ho
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	w.look.doing, w.look.stop, w.look.there = &want, cancel, false
+	w.look.doing, w.look.stop, w.look.there, w.look.left = &want, cancel, false, false
 	t := time.Now()
 	doing := w.look.doing
 	go func() {
@@ -149,8 +180,18 @@ func (w *webWin) lookDo(a *bro, want lookSpec, do func(context.Context, *host.Ho
 				return
 			}
 			w.look.doing, w.look.stop = nil, nil
+			if w.look.left { // the process has it now, for when it's wanted
+				w.lookStop()
+				if w.asSite() && a.shows(w) {
+					w.draw(a)
+				}
+				return
+			}
 			if err != nil {
 				w.look.turns = 0
+				if w.look.view != nil && w.look.view.Partial {
+					w.look.view = nil
+				}
 				if !ctxDone(err) {
 					log.Printf("web: as its site has it: %v", err)
 					w.lookFailed(a, err)
@@ -164,8 +205,9 @@ func (w *webWin) lookDo(a *bro, want lookSpec, do func(context.Context, *host.Ho
 			if w.look.there {
 				s.frag, s.part, s.fresh = "", 0, false
 			}
-			if was := w.look.view; was != nil && w.shown && w.look.turns == 0 && was.Y == v.Y && was.Height == v.Height && bytes.Equal(was.Pix, v.Pix) {
-				w.look.view, w.look.of = v, want // a script changed nothing that shows
+			if was := w.look.view; was != nil && w.shown && w.look.turns == 0 && was.Y == v.Y && (was.Height == v.Height || was.Partial) && bytes.Equal(was.Pix, v.Pix) {
+				w.look.view, w.look.of = v, want // a script changed nothing that shows, or it was shown early
+				w.lookAt(a, s)
 				w.drawBar(a)
 				a.Mark(w.bar, true)
 				return
@@ -304,7 +346,7 @@ func (w *webWin) lookTap(a *bro, p image.Point) {
 			w.turn(a, 1)
 		}
 	}
-	if v == nil || !w.shown || w.look.doing != nil || !p.In(r) {
+	if v == nil || !w.shown || w.look.doing != nil && !v.Partial || !p.In(r) {
 		turn()
 		return
 	}
@@ -312,7 +354,7 @@ func (w *webWin) lookTap(a *bro, p image.Point) {
 		w.lookPress(a, id)
 		return
 	}
-	if s := w.stop(); s.runs { // a script may hear of a tap anywhere
+	if s := w.stop(); s.runs && !v.Partial { // a script may hear of a tap anywhere
 		h, y := a.webHost(), v.Y
 		if h == nil {
 			return

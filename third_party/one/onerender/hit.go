@@ -136,6 +136,29 @@ func (p *Page) ElementsFromPoint(x, y float64) []NodeID {
 	return ids
 }
 
+// HitMap finds the topmost element at points, as ElementFromPoint does, with
+// the page gone through once for all of them. It's good till the page is
+// scrolled, changed or laid out anew; done gives its memory back.
+func (p *Page) HitMap() (at func(x, y float64) NodeID, done func()) {
+	p.Layout()
+	if p.root == nil {
+		return func(x, y float64) NodeID { return NoNode }, func() {}
+	}
+	w := p.hit.get(p)
+	w.buildContext(p.root, 0, 0, identityAffine, nil, &w.list.items, nil)
+	return func(x, y float64) NodeID {
+		if x < 0 || y < 0 || math.Round(x) >= p.opts.Width || math.Round(y) >= p.opts.Height {
+			return NoNode
+		}
+		for i := len(w.list.items) - 1; i >= 0; i-- {
+			if it := &w.list.items[i]; !it.skip && it.node != NoNode && w.hits(it, x, y) {
+				return it.node
+			}
+		}
+		return p.tree.root
+	}, func() { p.hit.put(w) }
+}
+
 // hitScan builds the hit items and collects the elements under the point,
 // topmost first; with first set it stops at the first. The walk is returned
 // so its scratch memory can go back to the pool.

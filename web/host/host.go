@@ -111,6 +111,7 @@ type (
 		Nodes []int
 		Part  float64
 		Frag  string
+		First bool // a big page: its windowful early, if it can be (View.Partial), and ask again for all of it
 	}
 	DrawArgs struct {
 		PageArgs
@@ -146,6 +147,7 @@ type View struct {
 	Next, Prev int         // where the windowfuls round it start
 	Spots      []look.Spot // what can be tapped in it
 	At         []int       // the element at its top, and what that's in, from it out
+	Partial    bool        // LookArgs.First: the rest of the page isn't known yet
 	Found      bool        // Find's
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
 	"log"
 	"net/url"
 	"runtime/debug"
@@ -29,6 +30,9 @@ const (
 
 	scriptWait = 8 * time.Second // for the scripts of a page with nothing in it yet, or before it's laid out as its site has it
 	fewWords   = 25
+
+	earlyMost  = 40 << 10 // of a big page's markup, for its first windowful early,
+	earlyWorth = 80 << 10 // if that leaves as much out
 )
 
 // Server has the pages. Its methods are net/rpc's calls.
@@ -373,28 +377,104 @@ func (s *Server) Look(a *LookArgs, v *View) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return safe(func() error {
+		if a.First {
+			if ok, err := p.early(ctx, a, v); ok || err != nil {
+				return err
+			}
+		}
 		if err := p.lay(ctx, a); err != nil {
 			return err
 		}
-		y, nodes := a.Y, a.Nodes
+		y := a.Y
 		if a.Part > 0 {
 			y = int(a.Part * float64(p.look.Height()))
 		}
-		if a.Frag != "" {
-			if n := p.anchor(a.Frag); n > 0 {
-				nodes = []int{n}
-			}
-		}
-		for _, n := range nodes {
-			if at, ok := p.look.Where(n); ok {
-				if y = at; y > 0 {
-					y = max(0, y-p.look.Bar(y)-int(6*a.Zoom))
-				}
-				break
-			}
+		if at, ok := place(p.look, p.places(a), a.Zoom); ok {
+			y = at
 		}
 		return p.show(ctx, y, v)
 	})
+}
+
+// places are the elements to show the page at, the first that shows.
+func (p *page) places(a *LookArgs) []int {
+	if a.Frag != "" {
+		if n := p.anchor(a.Frag); n > 0 {
+			return []int{n}
+		}
+	}
+	return a.Nodes
+}
+
+func place(l *look.Look, nodes []int, zoom float64) (int, bool) {
+	for _, n := range nodes {
+		if y, ok := l.Where(n); ok {
+			if y > 0 {
+				y = max(0, y-l.Bar(y)-int(6*zoom))
+			}
+			return y, true
+		}
+	}
+	return 0, false
+}
+
+// early shows the windowful asked for of a big page before the page is laid
+// out, which takes the Kobo long: of its start only, up to a little after
+// that place. false if it's as well to wait.
+func (p *page) early(ctx context.Context, a *LookArgs, v *View) (bool, error) {
+	nodes := p.places(a)
+	if p.look != nil || a.Y > 0 || a.Part > 0 && len(nodes) == 0 {
+		return false, nil
+	}
+	p.settle(ctx)
+	to := 0
+	if len(nodes) > 0 {
+		to = nodes[0]
+	} else if f := p.pg.Flow(false); len(f.Nodes) > 0 { // its menus may come before its text, shown elsewhere or not at all
+		to = f.Nodes[min(3, len(f.Nodes)-1)]
+	}
+	top, all := p.pg.MarkupTop(earlyMost, to), len(p.pg.Markup())
+	if len(top) > all/2 || all-len(top) < earlyWorth {
+		return false, nil
+	}
+	t := time.Now()
+	p.parts.start(ctx)
+	waited := time.Since(t)
+	l, err := p.new(ctx, top, a)
+	if err != nil {
+		return false, err
+	}
+	y, ok := place(l, nodes, a.Zoom)
+	if !ok && len(nodes) > 0 || y+a.H > l.Height() {
+		return false, nil
+	}
+	p.parts.wait(drawWait)
+	g, err := l.Draw(ctx, y)
+	if err != nil {
+		return false, err
+	}
+	*v = *viewOf(l, g, y)
+	v.Partial = true
+	log.Printf("web: its windowful early, of %d KB of %d: %v, and %v waiting for its parts", len(top)>>10, all>>10, (time.Since(t) - waited).Round(time.Millisecond), waited.Round(time.Millisecond))
+	return true, nil
+}
+
+func viewOf(l *look.Look, g *image.Gray, y int) *View {
+	v := &View{Gray: Gray{W: g.Rect.Dx(), H: g.Rect.Dy(), Pix: g.Pix}, Y: y, Height: l.Height()}
+	v.Next, v.Prev, v.Spots, v.At = l.Next(y), l.Prev(y), l.Spots(y), l.At(y)
+	return v
+}
+
+func (p *page) new(ctx context.Context, markup []byte, a *LookArgs) (*look.Look, error) {
+	l, err := look.New(ctx, markup, look.Options{
+		W: a.W, H: a.H, Zoom: a.Zoom, Base: p.pg.Base().String(), Script: p.pg.Scripting,
+		Bytes:   p.parts.bytes,
+		Picture: func(addr string) (look.Picture, bool) { return p.parts.picture(addr, a.W) },
+	})
+	if ctx.Err() != nil { // half of it is missing
+		return nil, ctx.Err()
+	}
+	return l, err
 }
 
 func (p *page) anchor(frag string) int {
@@ -422,14 +502,7 @@ func (p *page) lay(ctx context.Context, a *LookArgs) error {
 	t := time.Now()
 	p.parts.start(ctx)
 	waited := time.Since(t)
-	l, err := look.New(ctx, markup, look.Options{
-		W: a.W, H: a.H, Zoom: a.Zoom, Base: p.pg.Base().String(), Script: p.pg.Scripting,
-		Bytes:   p.parts.bytes,
-		Picture: func(addr string) (look.Picture, bool) { return p.parts.picture(addr, a.W) },
-	})
-	if ctx.Err() != nil { // half of it is missing
-		return ctx.Err()
-	}
+	l, err := p.new(ctx, markup, a)
 	if err != nil {
 		return err
 	}
@@ -545,8 +618,7 @@ func (p *page) tile(ctx context.Context, y int) (*View, error) {
 		return nil, err
 	}
 	drawn := time.Since(at)
-	t := &View{Gray: Gray{W: g.Rect.Dx(), H: g.Rect.Dy(), Pix: g.Pix}, Y: y, Height: p.look.Height()}
-	t.Next, t.Prev, t.Spots, t.At = p.look.Next(y), p.look.Prev(y), p.look.Spots(y), p.look.At(y)
+	t := viewOf(p.look, g, y)
 	log.Printf("web: drawn in %v, what's where in %v", drawn.Round(time.Millisecond), (time.Since(at) - drawn).Round(time.Millisecond))
 	if len(p.tiles) >= tilesMax {
 		p.tiles = p.tiles[1:]
