@@ -516,6 +516,9 @@ func (L Layout) Stack(r image.Rectangle, fracs ...int) []image.Rectangle {
 	return out
 }
 
+// PanelBorder is how much of a panel's frame is beside its body.
+const PanelBorder = border
+
 func NewPanel(f Fonts, name string, outer image.Rectangle, buttonLabel string) Panel {
 	p := Panel{Name: name, Outer: outer}
 	p.Title = image.Rect(outer.Min.X+border, outer.Min.Y+border, outer.Max.X-border, outer.Min.Y+border+titleH)

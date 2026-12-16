@@ -33,7 +33,8 @@ type webLook struct {
 	doing *lookSpec
 	stop  func() // what's being done
 	there bool   // which goes to the stop's anchor
-	turns int    // asked for meanwhile
+	turns int    // to go when it's drawn
+	told  bool   // that it's still being laid out
 	spot  int    // the element Tab went to
 	more  int    // how often pictures came late
 	left  bool   // it's shown as a book meanwhile
@@ -60,13 +61,37 @@ func (w *webWin) asSite() bool {
 	return w.site && s != nil && s.addr != webHome
 }
 
-// siteArea is where it shows: all the window but the bar.
+// siteArea is where it shows: all the window but the bar. Full screen it's
+// as wide as in a frame, so that it needn't be laid out again for that; the
+// slivers beside it are as its edges are (siteSides).
 func (w *webWin) siteArea() image.Rectangle {
 	r := w.p.Body
 	if !w.bar.Empty() {
 		r.Min.Y = w.bar.Max.Y + 4
 	}
+	if w.p.Body == w.p.Outer && r.Min.X == 0 && !r.Empty() {
+		in := wmGap + kobo.PanelBorder // half at the screen's edge, half round the window
+		r.Min.X, r.Max.X = r.Min.X+in, r.Max.X-in
+	}
 	return r
+}
+
+// siteSides has the pixels at the edges of r go on to those of body.
+func siteSides(g *image.Gray, r, body image.Rectangle) {
+	r = r.Intersect(g.Rect)
+	body = body.Intersect(g.Rect)
+	if r.Empty() {
+		return
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row := g.Pix[g.PixOffset(0, y):][:g.Rect.Dx()]
+		for x := body.Min.X; x < r.Min.X; x++ {
+			row[x] = row[r.Min.X]
+		}
+		for x := r.Max.X; x < body.Max.X; x++ {
+			row[x] = row[r.Max.X-1]
+		}
+	}
 }
 
 func (w *webWin) lookStop() {
@@ -169,7 +194,7 @@ func (w *webWin) lookDo(a *bro, want lookSpec, do func(context.Context, *host.Ho
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	w.look.doing, w.look.stop, w.look.there, w.look.left = &want, cancel, false, false
+	w.look.doing, w.look.stop, w.look.there, w.look.left, w.look.told = &want, cancel, false, false, false
 	t := time.Now()
 	doing := w.look.doing
 	go func() {
@@ -262,7 +287,12 @@ func (w *webWin) lookTurn(a *bro, d int) bool {
 		return false
 	}
 	if w.look.doing != nil {
-		w.look.turns += d
+		if !w.look.there {
+			w.look.turns = turnsWaiting(w.look.turns, d)
+		} else if !w.look.told { // it may be long: turns kept for then would come when they aren't wanted any more
+			w.look.told = true
+			a.Notify("still laying the page out…")
+		}
 		return true
 	}
 	y := v.Y
@@ -285,6 +315,19 @@ func (w *webWin) lookTurn(a *bro, d int) bool {
 	w.turns++
 	w.lookGo(a, y)
 	return true
+}
+
+// turnsWaiting is what's left to turn after one more key or tap, d, while a
+// windowful is being drawn: one turn waits, no more, or they'd go on long
+// after the last tap. One the other way stops those waiting.
+func turnsWaiting(n, d int) int {
+	switch {
+	case n == 0 || d > 100 || d < -100:
+		return d
+	case n > 0 != (d > 0):
+		return 0
+	}
+	return n
 }
 
 // lookPart goes part of the way into the page, percent.
@@ -316,6 +359,7 @@ func (w *webWin) drawSite(a *bro) {
 		a.C.Text(a.F.Body, image.Rect(w.area.Min.X, w.area.Min.Y, w.area.Max.X, w.area.Min.Y+40), "laying it out as the site has it…", kobo.Mid, kobo.AlignLeft)
 	} else {
 		kobo.CopyGray(a.C.Gray, r, v.Image(), image.Point{})
+		siteSides(a.C.Gray, r, p.Body)
 		for _, sp := range v.Spots {
 			if sp.ID == w.look.spot {
 				for _, at := range sp.At {

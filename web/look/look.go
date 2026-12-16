@@ -48,6 +48,7 @@ type Picture struct {
 // Look is a page laid out. One goroutine at a time.
 type Look struct {
 	o    Options
+	ctx  context.Context // of the laying out
 	pg   *onerender.Page
 	root onerender.NodeID
 	byID map[int]onerender.NodeID
@@ -89,13 +90,13 @@ func New(ctx context.Context, markup []byte, o Options) (look *Look, err error) 
 	if err != nil {
 		return nil, err
 	}
-	l := &Look{o: o}
+	l := &Look{o: o, ctx: ctx}
 	opts := onerender.Options{
 		Width: float64(o.W) / o.Zoom, Height: float64(o.H) / o.Zoom, DevicePixelRatio: o.Zoom,
 		BaseURL: o.Base, Fonts: fonts(), ReducedMotion: true, Scripting: o.Script,
-		Stopped: func() bool { return ctx.Err() != nil },
+		Stopped: func() bool { return l.ctx.Err() != nil },
 		Resources: func(addr string) ([]byte, bool) {
-			if ctx.Err() != nil || o.Bytes == nil {
+			if l.ctx.Err() != nil || o.Bytes == nil {
 				return nil, false
 			}
 			return o.Bytes(addr)
@@ -103,7 +104,7 @@ func New(ctx context.Context, markup []byte, o Options) (look *Look, err error) 
 	}
 	if o.Picture != nil {
 		opts.ImageSource = func(addr string) (onerender.ImageInfo, bool) {
-			if ctx.Err() != nil {
+			if l.ctx.Err() != nil {
 				return onerender.ImageInfo{}, false
 			}
 			p, ok := o.Picture(addr)
@@ -122,6 +123,35 @@ func New(ctx context.Context, markup []byte, o Options) (look *Look, err error) 
 	}
 	l.index()
 	return l, nil
+}
+
+// keepTall is how many windowfuls a page has at least to be kept when the
+// window's height changes.
+const keepTall = 3
+
+// SetHeight fits the page to a window h high, as wide as before, if that can
+// be done without going through all of it again: false if it can't. It's for
+// a long page, where nobody sees that something as high as the window was is
+// as high as it was still; a short one may be all made to the window's
+// height, and is soon laid out anew. Of no use any more if it fails.
+func (l *Look) SetHeight(ctx context.Context, h int) (ok bool, err error) {
+	if h <= 0 || l.h < keepTall*max(h, l.o.H) {
+		return false, nil
+	}
+	if l.at != nil {
+		l.atDone()
+		l.at = nil
+	}
+	l.o.H, l.buf, l.ctx = h, nil, ctx
+	l.pg.SetViewportHeight(float64(h) / l.o.Zoom)
+	if err := l.pg.LayoutContext(ctx); err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	l.index()
+	return true, nil
 }
 
 // index finds the elements by their numbers, and the page's height.
@@ -391,28 +421,37 @@ func (l *Look) stuck(n onerender.NodeID) bool {
 }
 
 // Bar is how much of the window's top stays as the page scrolls: a site's
-// own bar, which the text goes under.
+// own bar, which the text goes under. It needn't start at the very top: one
+// that sticks under another, which isn't there here, leaves a gap.
 func (l *Look) Bar(y int) int {
 	if l.scroll(y) == 0 {
 		return 0
 	}
 	t, bar := l.pg.Tree(), 0
-	for range 3 { // one under another
-		n := l.hit(float64(l.o.W)/2/l.o.Zoom, (float64(bar)+2)/l.o.Zoom)
-		was := bar
-		for ; n != onerender.NoNode && n != l.root; n = t.Parent(n) {
-			if v, _ := l.pg.ResolvedValue(n, "", "position"); v != "fixed" && v != "sticky" {
+	step := max(1, int(8*l.o.Zoom))
+	for at := 2; at < l.o.H/5; at += step {
+		for n := l.hit(float64(l.o.W)/2/l.o.Zoom, float64(at)/l.o.Zoom); n != onerender.NoNode && n != l.root; n = t.Parent(n) {
+			pos, _ := l.pg.ResolvedValue(n, "", "position")
+			if pos != "fixed" && pos != "sticky" {
 				continue
 			}
-			if r, ok := l.pg.BoundingClientRect(n); ok {
-				b := l.pixels(r)
-				if b.Min.Y <= bar+2 && b.Max.Y > bar && b.Dy() < l.o.H/3 && b.Dx() > l.o.W/2 {
-					bar = b.Max.Y
+			r, ok := l.pg.BoundingClientRect(n)
+			if !ok {
+				break
+			}
+			b := l.pixels(r)
+			if b.Max.Y <= bar || b.Dy() >= l.o.H/3 || b.Dx() <= l.o.W/2 {
+				break
+			}
+			if pos == "sticky" && b.Min.Y > bar+2 { // where it sticks, or still on its way there?
+				v, _ := l.pg.ResolvedValue(n, "", "top")
+				top, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+				if err != nil || math.Abs(top-r.Y) > 2 {
+					break
 				}
 			}
-			break
-		}
-		if bar == was {
+			bar = b.Max.Y
+			at = max(at, bar+2-step) // and what's right under it
 			break
 		}
 	}

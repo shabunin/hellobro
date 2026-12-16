@@ -498,8 +498,24 @@ func (p *page) lay(ctx context.Context, a *LookArgs) error {
 			return nil
 		}
 	}
-	p.look, p.tiles = nil, nil // the old one's memory first
 	t := time.Now()
+	if was := p.of; p.look != nil && made == p.made { // only the window's height is another: full screen, say
+		if was.h = of.h; was == of {
+			p.tiles = nil
+			ok, err := p.look.SetHeight(ctx, a.H)
+			if err != nil {
+				p.look = nil
+				return err
+			}
+			if ok {
+				p.of = of
+				log.Printf("web: as its site has it, kept for another height: %v; %d px high", time.Since(t).Round(time.Millisecond), p.look.Height())
+				return nil
+			}
+		}
+	}
+	p.look, p.tiles = nil, nil // the old one's memory first
+	t = time.Now()
 	p.parts.start(ctx)
 	waited := time.Since(t)
 	l, err := p.new(ctx, markup, a)

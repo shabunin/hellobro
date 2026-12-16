@@ -38,6 +38,12 @@ links, `<details>` and scripts are the page's, in both ways.
   takes a quarter of the work so.
 - A layout goes on when the page is shown as a book meanwhile, and is done
   before a change by a script has it done again; leaving the page stops it.
+- In a window of another height (full screen, the bar) a long page is kept,
+  and only what's fixed to the window moves (`Look.SetHeight`). Full screen
+  it's as wide as in a frame for that (`webWin.siteArea`). Another width,
+  or a short page, is laid out anew.
+- Turns asked for while it's laid out are dropped, with a word; while a
+  windowful is drawn, one waits (`turnsWaiting`).
 - The next screenful starts with the line the last one cut, under the
   site's own bar if it has one that stays (`Look.Next`, `Look.Bar`). It's
   drawn ahead; the last four are kept.
@@ -46,7 +52,7 @@ links, `<details>` and scripts are the page's, in both ways.
 - Blurred shadows are hairlines, and nothing is animated.
 
 On the PC a heavy page (GitHub, Wikipedia) takes a second or so to lay
-out, and 20 to 100 ms a windowful; the Kobo is about ten times slower.
+out, and 10 to 50 ms a windowful; the Kobo is 15 to 20 times slower.
 
 ## The pages' process
 

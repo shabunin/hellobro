@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,5 +148,40 @@ func TestSpotNear(t *testing.T) {
 		if got := spotNear(v, c.p); got != c.want {
 			t.Errorf("at %v: %d, want %d", c.p, got, c.want)
 		}
+	}
+}
+
+// Taps while a windowful is drawn don't pile up.
+func TestTurnsWaiting(t *testing.T) {
+	for _, c := range []struct {
+		keys []int
+		want int
+	}{
+		{[]int{1}, 1}, {[]int{1, 1, 1, 1}, 1}, {[]int{1, -1}, 0}, {[]int{1, 1, 1, -1}, 0}, {[]int{1, -1, -1}, -1},
+		{[]int{5, 1}, 5}, {[]int{5, -1}, 0}, {[]int{1, 999}, 999}, {[]int{1, -999}, -999}, {[]int{999, 1}, 999},
+	} {
+		n := 0
+		for _, d := range c.keys {
+			n = turnsWaiting(n, d)
+		}
+		if n != c.want {
+			t.Errorf("%v: %d waiting, not %d", c.keys, n, c.want)
+		}
+	}
+}
+
+// Full screen, a page is as wide as in a frame: it needn't be laid out again.
+func TestSiteArea(t *testing.T) {
+	in := &webWin{p: kobo.NewPanel(kobo.LoadFonts(), "x", image.Rect(0, 48, 1404, 1872).Inset(wmGap/2).Inset(wmGap/2), "")} // as Layout and panelFor have it
+	full := &webWin{p: kobo.Panel{Outer: image.Rect(0, 0, 1404, 1872), Body: image.Rect(0, 0, 1404, 1872)}}
+	a, b := in.siteArea(), full.siteArea()
+	if a.Min.X != b.Min.X || a.Max.X != b.Max.X {
+		t.Errorf("in a frame %v, full screen %v", a, b)
+	}
+	g := image.NewGray(image.Rect(0, 0, 10, 2))
+	g.Pix[2], g.Pix[7], g.Pix[12], g.Pix[17] = 1, 2, 3, 4
+	siteSides(g, image.Rect(2, 0, 8, 2), g.Rect)
+	if want := []uint8{1, 1, 1, 0, 0, 0, 0, 2, 2, 2, 3, 3, 3, 0, 0, 0, 0, 4, 4, 4}; !slices.Equal(g.Pix, want) {
+		t.Errorf("the sides: %v", g.Pix)
 	}
 }

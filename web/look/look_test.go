@@ -6,6 +6,7 @@ import (
 	"image"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -193,5 +194,62 @@ func TestStopped(t *testing.T) {
 	}})
 	if l != nil || err != context.Canceled {
 		t.Errorf("%v, %v", l, err)
+	}
+}
+
+// A long page in a window of another height is as if it had been in that one
+// at first, what's fixed to the window's foot included; a short one, or one
+// stopped, is to be laid out anew.
+func TestSetHeight(t *testing.T) {
+	src := `<style>body{margin:0} html,body{height:100%} nav{position:fixed;bottom:0;width:100%;background:#aaa} header{position:sticky;top:0;background:#ccc}
+		@media (max-width:900px) { main{padding:0 2vw} }</style><header><a href=/top>top</a></header>
+		<main>` + strings.Repeat("<p>Some words, and <a href=/two>a link</a>, and then some more of them.</p>", 60) + `</main><nav><a href=/one>one</a></nav>`
+	ctx := context.Background()
+	_, l := open(t, src, Options{W: 400, H: 300, Zoom: 1.25})
+	l.Draw(ctx, 200)
+	l.Spots(200)
+	for _, h := range []int{360, 250, 300} {
+		if ok, err := l.SetHeight(ctx, h); !ok || err != nil {
+			t.Fatal(h, ok, err)
+		}
+		_, n := open(t, src, Options{W: 400, H: h, Zoom: 1.25})
+		if l.Height() != n.Height() {
+			t.Errorf("%d: %d px high, not %d", h, l.Height(), n.Height())
+		}
+		for _, y := range []int{0, 333, n.Height() - h} {
+			a, err := l.Draw(ctx, y)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := n.Draw(ctx, y)
+			if !bytes.Equal(a.Pix, b.Pix) || !reflect.DeepEqual(l.Spots(y), n.Spots(y)) {
+				t.Errorf("%d: not the same windowful at %d", h, y)
+			}
+		}
+	}
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	if ok, err := l.SetHeight(gone, 350); ok || err != context.Canceled {
+		t.Errorf("stopped: %v, %v", ok, err)
+	}
+	_, l = open(t, "<p>Short.", Options{})
+	if ok, err := l.SetHeight(ctx, 200); ok || err != nil {
+		t.Errorf("a short one: %v, %v", ok, err)
+	}
+}
+
+// A bar that sticks a little under the window's top counts too, with the
+// gap over it; one on its way there doesn't.
+func TestBar(t *testing.T) {
+	lines := strings.Repeat("<p>words</p>", 100)
+	_, l := open(t, `<style>body{margin:0} p{margin:0;height:20px} nav{position:sticky;top:30px;height:20px;background:#ccc}</style><main><p>a</p><p>a</p><p>a</p><p>a</p><nav>bar</nav>`+lines+`</main>`, Options{W: 400, H: 400})
+	for y, want := range map[int]int{0: 0, 20: 0, 60: 50, 500: 50} {
+		if got := l.Bar(y); got != want {
+			t.Errorf("at %d: %d, not %d", y, got, want)
+		}
+	}
+	_, l = open(t, `<style>body{margin:0} p{margin:0;height:20px} nav{position:sticky;top:0;height:20px;background:#ccc} b{display:block;position:sticky;top:20px;height:15px;background:#aaa}</style><nav>one</nav><b>two</b>`+lines, Options{W: 400, H: 400})
+	if got := l.Bar(500); got != 35 {
+		t.Errorf("one under another: %d, not 35", got)
 	}
 }
