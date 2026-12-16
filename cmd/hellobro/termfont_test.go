@@ -52,3 +52,29 @@ func TestTermGlyphStyles(t *testing.T) {
 		seen[k] = st
 	}
 }
+
+// TestTermSigns: the signs programs draw their screens with (Enamisi's,
+// and some others') are drawn, not the box of one that's missing.
+func TestTermSigns(t *testing.T) {
+	const signs = "‖‣↵↶↷↻⇥⋯⌫⎇⎺⎻⎼⎽⏎␉␊␋␌␍␣␤▣◆◇◈◉◐◢★⚑⚙✎✕⟲⤡⤢" + "⏺⎿✻✶✳✢☐☑☒❯❮➜●○■□▪▫⌘⌥⇧"
+	for _, px := range []int{termFontMin, termFontDefault, 40} {
+		f := newTermFace(px)
+		check := func(r rune, width int) {
+			g := f.glyph(string(r), 0, width)
+			missing := image.NewAlpha(g.Bounds())
+			drawMissing(missing)
+			if string(g.Pix) == string(missing.Pix) {
+				t.Errorf("%d px: %c (U+%04X) is missing", px, r, r)
+			}
+			if string(g.Pix) == string(image.NewAlpha(g.Bounds()).Pix) {
+				t.Errorf("%d px: %c (U+%04X) is blank", px, r, r)
+			}
+		}
+		for _, r := range signs {
+			check(r, 1)
+		}
+		for _, r := range "⚡✨🌐" {
+			check(r, 2)
+		}
+	}
+}

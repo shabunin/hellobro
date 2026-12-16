@@ -611,6 +611,10 @@ ended is noted above it.
 - Ctrl+= / Ctrl+- / Ctrl+0: font size, the terminal in focus's: the
   others keep theirs. A new terminal takes the size last set. Each
   window's is kept with the layout in `hellobro.json`.
+- The signs programs draw their screens with (arrows, ◆ ⚙ ★ ✕, ␣ ⏎…)
+  are there too, though Go Mono hasn't got them: they come from Noto Sans
+  Symbols 2 and STIX Two Math, made to fit the cell. A character none of
+  them has (most emoji, Chinese) is a small hollow box.
 - While connected, every other key goes to the remote, Esc included, but
   for hellobro's own (the commands' keys: Mod+Shift+E quits, say). A
   program there that wants one of them gets it if keys.conf frees it:

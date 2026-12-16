@@ -19,6 +19,8 @@ import (
 	"golang.org/x/image/math/fixed"
 
 	"hellobro/kobo"
+	"hellobro/third_party/fonts/stix"
+	"hellobro/third_party/fonts/symbols"
 )
 
 // termFonts are the terminal's faces, in its own size; styled by
@@ -27,6 +29,29 @@ type termFonts struct {
 	term     font.Face
 	styled   [4]font.Face
 	fallback font.Face
+	px       int
+	signs    map[signFace]font.Face // as they're first needed
+}
+
+// signFonts have the signs that Go's fonts lack: arrows, shapes,
+// dingbats, the keys' marks.
+var signFonts = [][]byte{symbols.TTF, stix.OTF}
+
+// signFace is a font of signFonts, in a size.
+type signFace struct{ font, px int }
+
+// lookalikes stand in for what none of the fonts has.
+var lookalikes = map[rune]rune{'‣': '▸', '✨': '✦', '🌐': '⊕', '⏺': '●'}
+
+func (f *termFonts) sign(i, px int) font.Face {
+	k := signFace{i, px}
+	if f.signs[k] == nil {
+		if f.signs == nil {
+			f.signs = map[signFace]font.Face{}
+		}
+		f.signs[k] = kobo.Face(signFonts[i], float64(px))
+	}
+	return f.signs[k]
 }
 
 // A glyph's style: bits of termFonts.styled's index.
@@ -40,6 +65,7 @@ func (f *termFonts) setSize(px int) {
 		f.styled[i] = kobo.Face(ttf, float64(px))
 	}
 	f.term, f.fallback = f.styled[0], kobo.Face(goregular.TTF, float64(px))
+	f.px, f.signs = px, nil
 }
 
 // termFace is the terminal font in one size: its faces, its cells' size,
@@ -105,7 +131,9 @@ func (tf *termFace) glyph(s string, style uint8, width int) *image.Alpha {
 		x := 0
 		if f == tf.fonts.fallback {
 			if _, ok := f.GlyphAdvance(r); !ok {
-				drawMissing(m)
+				if !tf.drawSign(m, r) {
+					drawMissing(m)
+				}
 				tf.glyphs[k] = m
 				return m
 			}
@@ -116,6 +144,42 @@ func (tf *termFace) glyph(s string, style uint8, width int) *image.Alpha {
 	}
 	tf.glyphs[k] = m
 	return m
+}
+
+// drawSign draws r from signFonts, centered in m, and smaller if it's
+// wider than that: their signs are made for wider letters than ours.
+func (tf *termFace) drawSign(m *image.Alpha, r rune) bool {
+	if l, ok := lookalikes[r]; ok {
+		if drawSpecial(m, l) {
+			return true
+		}
+		r = l
+	}
+	w := m.Bounds().Dx()
+	for i := range signFonts {
+		px := tf.px
+		f := tf.fonts.sign(i, px)
+		if _, ok := f.GlyphAdvance(r); !ok {
+			continue
+		}
+		b, _, _ := f.GlyphBounds(r)
+		if gw := (b.Max.X - b.Min.X).Ceil(); gw > w {
+			px = max(1, px*w/gw)
+			f = tf.fonts.sign(i, px)
+			b, _, _ = f.GlyphBounds(r)
+		}
+		// Made smaller, it stays at the height it was at: around the
+		// middle of a capital, a third of the size above the line.
+		up := (tf.px - px) * 35 / 100
+		dot := fixed.Point26_6{
+			X: (fixed.I(w)-(b.Max.X-b.Min.X))/2 - b.Min.X,
+			Y: fixed.I(1 + tf.fonts.term.Metrics().Ascent.Ceil() - up),
+		}
+		d := font.Drawer{Dst: m, Src: image.Opaque, Face: f, Dot: dot}
+		d.DrawString(string(r))
+		return true
+	}
+	return false
 }
 
 // box-drawing segments: up, right, down, left; 1 light, 2 heavy, 3 double.
@@ -214,11 +278,14 @@ func drawSpecial(m *image.Alpha, r rune) bool {
 	case r == '✓' || r == '✔':
 		stroke(0.15, 0.55, 0.4, 0.75)
 		stroke(0.4, 0.75, 0.88, 0.25)
-	case r == '✗' || r == '✘':
+	case r == '✗' || r == '✘' || r == '✕' || r == '✖':
 		stroke(0.2, 0.3, 0.8, 0.75)
 		stroke(0.8, 0.3, 0.2, 0.75)
 	case r == '█':
 		fill(0, 0, w, h, 255)
+	case r >= '⎺' && r <= '⎽': // a terminal's scan lines 1, 3, 7 and 9 (5 is ─)
+		y := h * [4]int{1, 3, 7, 9}[r-'⎺'] / 10
+		fill(0, y-1, w, y-1+max(2, w/8), 255)
 	case r == '▀':
 		fill(0, 0, w, h/2, 255)
 	case r == '▔':

@@ -70,5 +70,6 @@ Everything else is in [the docs](docs/usage.md).
 [GPL-3.0-or-later](LICENSE). It links in
 [FBInk](https://github.com/NiLuJe/FBInk) by NiLuJe (GPL-3.0-or-later,
 see [third_party/fbink](third_party/fbink/README.md)) and carries Gentium
-Book and STIX Two Math under the SIL Open Font License 1.1
+Book, STIX Two Math and Noto Sans Symbols 2 under the SIL Open Font
+License 1.1
 ([third_party/fonts](third_party/fonts)).
