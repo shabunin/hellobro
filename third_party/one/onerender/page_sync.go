@@ -147,6 +147,29 @@ func (p *Page) SetViewport(w, h float64) {
 	p.tree.dirty = true
 }
 
+// SetViewportHeight changes the viewport's height only, and leaves the styles
+// as they were computed: a length in vh stays what it was. What's laid out by
+// the viewport's edges (fixed boxes, percentages of the root's) is laid out
+// again, and the rest is kept, so on a long page it costs next to nothing
+// where [Page.SetViewport] goes through every element.
+func (p *Page) SetViewportHeight(h float64) {
+	if math.IsNaN(h) || h <= 0 {
+		return
+	}
+	h = clampViewport(h, p.opts.Height)
+	if h == p.opts.Height {
+		return
+	}
+	p.opts.Height = h
+	if p.rootBox != nil {
+		p.rootBox.markDirty()
+		if p.islandVP {
+			p.markViewportIslands()
+		}
+	}
+	p.tree.dirty = true
+}
+
 // markViewportIslands marks the boxes whose writing mode differs in flow from
 // their container's. Their intrinsic widths, and the room they get along the
 // container's block axis when its height is not known, come from the initial

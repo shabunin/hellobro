@@ -660,6 +660,10 @@ func (p *Page) indexFragments() {
 		}
 		for i := len(f.Children) - 1; i >= 0; i-- {
 			ch := f.Children[i]
+			// A box laid out more than once can be left with the parent of
+			// another pass, and then where it's scrolled to isn't known
+			// (fragShift goes up from it): the one it was reached from is it.
+			ch.parent = f
 			cdx := cur.cdx
 			if ch.Kind == FragColumn {
 				cdx += ch.X - f.Children[0].X

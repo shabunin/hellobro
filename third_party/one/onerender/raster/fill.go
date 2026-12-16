@@ -77,7 +77,27 @@ func rectPath(rc onerender.Rect) oneimage.Path {
 	return p
 }
 
+// fillSolidRect fills a rectangle in one colour without a path, where it can:
+// nothing but the edges of the layer cuts it, and it stays upright. false if
+// it can't.
+func (r *renderer) fillSolidRect(rc onerender.Rect, p onerender.Paint) bool {
+	if r.err != nil || p.Kind != onerender.PaintSolid || r.st.pr != nil || r.st.clip.path != nil {
+		return false
+	}
+	m := r.devM()
+	if m[1] != 0 || m[2] != 0 || !(m[0] > 0) || !(m[3] > 0) || !(rc.W >= 0 && rc.H >= 0) {
+		return false
+	}
+	if _, ok := r.clipFor(r.localBounds(rc).Inset(-1), nil); !ok {
+		return true
+	}
+	return r.cur.pm.FillRect(rc.X*m[0]+m[4], rc.Y*m[3]+m[5], (rc.X+rc.W)*m[0]+m[4], (rc.Y+rc.H)*m[3]+m[5], toNRGBA(p.Color))
+}
+
 func (r *renderer) drawFill(i int, it *onerender.Item) {
+	if it.Kind == onerender.ItemFillRect && r.fillSolidRect(it.Rect, it.Paint) {
+		return
+	}
 	br := r.paintBrush(it.Paint)
 	if br == nil {
 		return
@@ -99,6 +119,9 @@ func (r *renderer) drawFill(i int, it *onerender.Item) {
 			}
 		}
 		if ra.IsZero() {
+			if r.fillSolidRect(rc, it.Paint) {
+				return
+			}
 			r.fill(rectPath(rc), onerender.FillNonZero, br, rc, nil)
 		} else {
 			r.fill(rrectPath(rc, ra), onerender.FillNonZero, br, rc, nil)

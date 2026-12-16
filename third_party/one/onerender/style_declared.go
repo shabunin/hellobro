@@ -213,6 +213,11 @@ func stripImportant(v string) string {
 // the matched rules. ok is false when nothing declared it (inherited or
 // initial) or when the declaration cannot be found.
 func declaredValue(styles *onehtml.Styles, n onehtml.Node, cs *onehtml.ComputedStyle, longhand string) (string, bool) {
+	if prop, text, ok := cs.Winning(longhand); ok { // it's known: no need to match all the rules again
+		if v, ok := declValueFor(prop, text, longhand, cs.Get("direction") == "rtl", parseWritingMode(cs.Get("writing-mode"))); ok {
+			return v, true
+		}
+	}
 	return declaredValueFrom(styles, n, cs, longhand, longhand)
 }
 

@@ -77,6 +77,20 @@ func (c *ComputedStyle) Source(name string) (Source, bool) {
 	return sourceOf(d), true
 }
 
+// Winning is the declaration that set the property, a longhand: its own name,
+// which may be a shorthand's, and its value as written. false if none did, or
+// it isn't a style sheet's.
+func (c *ComputedStyle) Winning(name string) (prop, text string, ok bool) {
+	if c == nil || c.st == nil {
+		return "", "", false
+	}
+	d, _, _, ok := c.st.Winner(name)
+	if !ok || d == nil || d.Inline || d.Hint {
+		return "", "", false
+	}
+	return d.Name(), d.Text(), true
+}
+
 // sourceOf describes where a declaration came from.
 func sourceOf(d *style.Declaration) Source {
 	switch {

@@ -174,7 +174,18 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page.go onerender/p
  // ErrNoRoot is returned by operations that need a loaded document.
  var ErrNoRoot = errors.New("onerender: the page has no root element")
  
-@@ -838,7 +845,20 @@
+@@ -653,6 +660,10 @@
+ 		}
+ 		for i := len(f.Children) - 1; i >= 0; i-- {
+ 			ch := f.Children[i]
++			// A box laid out more than once can be left with the parent of
++			// another pass, and then where it's scrolled to isn't known
++			// (fragShift goes up from it): the one it was reached from is it.
++			ch.parent = f
+ 			cdx := cur.cdx
+ 			if ch.Kind == FragColumn {
+ 				cdx += ch.X - f.Children[0].X
+@@ -838,7 +849,20 @@
  		}
  		var ps *Style
  		var pcs *onehtml.ComputedStyle
@@ -199,7 +210,37 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page.go onerender/p
 diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page_sync.go onerender/page_sync.go
 --- a/page_sync.go
 +++ b/page_sync.go
-@@ -167,9 +167,6 @@
+@@ -147,6 +147,29 @@
+ 	p.tree.dirty = true
+ }
+ 
++// SetViewportHeight changes the viewport's height only, and leaves the styles
++// as they were computed: a length in vh stays what it was. What's laid out by
++// the viewport's edges (fixed boxes, percentages of the root's) is laid out
++// again, and the rest is kept, so on a long page it costs next to nothing
++// where [Page.SetViewport] goes through every element.
++func (p *Page) SetViewportHeight(h float64) {
++	if math.IsNaN(h) || h <= 0 {
++		return
++	}
++	h = clampViewport(h, p.opts.Height)
++	if h == p.opts.Height {
++		return
++	}
++	p.opts.Height = h
++	if p.rootBox != nil {
++		p.rootBox.markDirty()
++		if p.islandVP {
++			p.markViewportIslands()
++		}
++	}
++	p.tree.dirty = true
++}
++
+ // markViewportIslands marks the boxes whose writing mode differs in flow from
+ // their container's. Their intrinsic widths, and the room they get along the
+ // container's block axis when its height is not known, come from the initial
+@@ -167,9 +190,6 @@
  // styleOf returns the typed style of element n, whose styled parent is
  // parent, from its computed style cs.
  func (p *Page) styleOf(n onehtml.Node, cs *onehtml.ComputedStyle, parent NodeID) *Style {
@@ -209,7 +250,7 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page_sync.go oneren
  	idx := n.Index()
  	cid, tmpl, own := p.classOf(n, cs)
  	share := own == nil && len(p.fontScopes) == 0 && p.finalKey(n, cid, parent)
-@@ -498,6 +495,9 @@
+@@ -498,6 +518,9 @@
  
  // newStyledElement creates the styled node of a DOM element that has none.
  func (p *Page) newStyledElement(n onehtml.Node, parent NodeID) NodeID {
@@ -219,6 +260,47 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/page_sync.go oneren
  	t := p.tree
  	var st *Style
  	idx := n.Index()
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/raster/fill.go onerender/raster/fill.go
+--- a/raster/fill.go
++++ b/raster/fill.go
+@@ -77,7 +77,27 @@
+ 	return p
+ }
+ 
++// fillSolidRect fills a rectangle in one colour without a path, where it can:
++// nothing but the edges of the layer cuts it, and it stays upright. false if
++// it can't.
++func (r *renderer) fillSolidRect(rc onerender.Rect, p onerender.Paint) bool {
++	if r.err != nil || p.Kind != onerender.PaintSolid || r.st.pr != nil || r.st.clip.path != nil {
++		return false
++	}
++	m := r.devM()
++	if m[1] != 0 || m[2] != 0 || !(m[0] > 0) || !(m[3] > 0) || !(rc.W >= 0 && rc.H >= 0) {
++		return false
++	}
++	if _, ok := r.clipFor(r.localBounds(rc).Inset(-1), nil); !ok {
++		return true
++	}
++	return r.cur.pm.FillRect(rc.X*m[0]+m[4], rc.Y*m[3]+m[5], (rc.X+rc.W)*m[0]+m[4], (rc.Y+rc.H)*m[3]+m[5], toNRGBA(p.Color))
++}
++
+ func (r *renderer) drawFill(i int, it *onerender.Item) {
++	if it.Kind == onerender.ItemFillRect && r.fillSolidRect(it.Rect, it.Paint) {
++		return
++	}
+ 	br := r.paintBrush(it.Paint)
+ 	if br == nil {
+ 		return
+@@ -99,6 +119,9 @@
+ 			}
+ 		}
+ 		if ra.IsZero() {
++			if r.fillSolidRect(rc, it.Paint) {
++				return
++			}
+ 			r.fill(rectPath(rc), onerender.FillNonZero, br, rc, nil)
+ 		} else {
+ 			r.fill(rrectPath(rc, ra), onerender.FillNonZero, br, rc, nil)
 diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/raster/raster.go onerender/raster/raster.go
 --- a/raster/raster.go
 +++ b/raster/raster.go
@@ -281,3 +363,57 @@ diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/raster/shadow.go on
 +	c.A = max(c.A, 70)
 +	r.fill(p, onerender.FillEvenOdd, oneimage.SolidBrush(c), out, nil)
 +}
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/style_declared.go onerender/style_declared.go
+--- a/style_declared.go
++++ b/style_declared.go
+@@ -213,6 +213,11 @@
+ // the matched rules. ok is false when nothing declared it (inherited or
+ // initial) or when the declaration cannot be found.
+ func declaredValue(styles *onehtml.Styles, n onehtml.Node, cs *onehtml.ComputedStyle, longhand string) (string, bool) {
++	if prop, text, ok := cs.Winning(longhand); ok { // it's known: no need to match all the rules again
++		if v, ok := declValueFor(prop, text, longhand, cs.Get("direction") == "rtl", parseWritingMode(cs.Get("writing-mode"))); ok {
++			return v, true
++		}
++	}
+ 	return declaredValueFrom(styles, n, cs, longhand, longhand)
+ }
+ 
+diff -ruN -x go.mod -x go.sum -x NOTICE.md -x MANIFEST.tsv a/style_share.go onerender/style_share.go
+--- a/style_share.go
++++ b/style_share.go
+@@ -75,9 +75,7 @@
+ 			parent = styleClassNone
+ 		}
+ 	}
+-	// Borders are re-read from their declarations at a device pixel ratio other
+-	// than one (fixBorderWidths), which the class key cannot see.
+-	if parent == styleClassNone || p.dropDep || p.opts.DevicePixelRatio != 1 {
++	if parent == styleClassNone || p.dropDep {
+ 		p.clsOf[idx] = styleClassNone
+ 		return styleClassNone, nil, p.elementStyle(n, cs)
+ 	}
+@@ -108,6 +106,15 @@
+ 		kb = append(kb, 2)
+ 		kb = append(kb, cs.Get("--host-scope")...)
+ 	}
++	if p.opts.DevicePixelRatio != 1 {
++		// Borders are re-read from their declarations then (fixBorderWidths),
++		// and the computed widths, whole pixels, don't tell them apart.
++		for _, name := range borderWidthProps {
++			v, _ := declaredValue(p.styles, n, cs, name)
++			kb = append(kb, 3)
++			kb = append(kb, v...)
++		}
++	}
+ 	p.keyBuf = kb
+ 	if sheetRel {
+ 		p.clsOf[idx] = p.nextClass()
+@@ -136,6 +143,8 @@
+ 	return id, nil, st
+ }
+ 
++var borderWidthProps = [...]string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"}
++
+ func (p *Page) nextClass() uint32 {
+ 	if p.classSeq < 2 {
+ 		p.classSeq = 2

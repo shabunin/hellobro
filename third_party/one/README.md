@@ -26,7 +26,13 @@ accessibility, the command). What's changed is in `patches/`, written by
   drawing; only the Liberation fonts in `defaultfonts`; `Options.Stopped`
   ends a layout nobody wants any more; `Page.HitMap` finds what's at many
   places with the page gone through once; no notes are kept of invalid
-  declarations.
+  declarations; elements share their styles at any pixel ratio, not only 1,
+  and a size's declaration isn't looked for again where the cascade knows
+  it (a third off the layout's time); `Page.SetViewportHeight` keeps the
+  styles; a box laid out twice knows where it's scrolled to.
+- **oneimage**, and onerender's drawing: `Pixmap.FillRect` fills plain
+  rectangles without the path rasteriser (a third or more off a windowful's
+  time).
 
 The changes give the same pixels as the published ones (seven sites
 compared, before the shadows), and their tests were run on them whole, with

@@ -75,9 +75,7 @@ func (p *Page) classOf(n onehtml.Node, cs *onehtml.ComputedStyle) (id uint32, tm
 			parent = styleClassNone
 		}
 	}
-	// Borders are re-read from their declarations at a device pixel ratio other
-	// than one (fixBorderWidths), which the class key cannot see.
-	if parent == styleClassNone || p.dropDep || p.opts.DevicePixelRatio != 1 {
+	if parent == styleClassNone || p.dropDep {
 		p.clsOf[idx] = styleClassNone
 		return styleClassNone, nil, p.elementStyle(n, cs)
 	}
@@ -108,6 +106,15 @@ func (p *Page) classOf(n onehtml.Node, cs *onehtml.ComputedStyle) (id uint32, tm
 		kb = append(kb, 2)
 		kb = append(kb, cs.Get("--host-scope")...)
 	}
+	if p.opts.DevicePixelRatio != 1 {
+		// Borders are re-read from their declarations then (fixBorderWidths),
+		// and the computed widths, whole pixels, don't tell them apart.
+		for _, name := range borderWidthProps {
+			v, _ := declaredValue(p.styles, n, cs, name)
+			kb = append(kb, 3)
+			kb = append(kb, v...)
+		}
+	}
 	p.keyBuf = kb
 	if sheetRel {
 		p.clsOf[idx] = p.nextClass()
@@ -135,6 +142,8 @@ func (p *Page) classOf(n onehtml.Node, cs *onehtml.ComputedStyle) (id uint32, tm
 	}
 	return id, nil, st
 }
+
+var borderWidthProps = [...]string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"}
 
 func (p *Page) nextClass() uint32 {
 	if p.classSeq < 2 {
