@@ -98,6 +98,8 @@ func (a *bro) webEvent(e host.Event) {
 		}
 		if s := w.stop(); s != nil && s.page == e.Page {
 			w.event(a, s, e)
+		} else if e.Kind == host.Changed { // one gone from: for when it's gone back to
+			w.changed(e.Page)
 		}
 	}
 }

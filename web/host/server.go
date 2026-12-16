@@ -1,19 +1,24 @@
 package host
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"runtime/debug"
 	"runtime/metrics"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hellobro/web"
 	"hellobro/web/look"
+	"hellobro/web/script"
 )
 
 const (
@@ -21,12 +26,16 @@ const (
 	memStop  = 420 << 20 // what's being done is stopped here,
 	memMost  = 520 << 20 // and here it's the end: the Kobo has 868 MB for all of it
 	tilesMax = 4         // windowfuls kept
+
+	scriptWait = 8 * time.Second // for the scripts of a page with nothing in it yet, or before it's laid out as its site has it
+	fewWords   = 25
 )
 
 // Server has the pages. Its methods are net/rpc's calls.
 type Server struct {
 	mu     sync.Mutex
 	client *web.Client
+	stores *script.Stores
 	pages  map[int]*page
 	calls  map[int64]func() // those going on, to stop
 	early  map[int64]bool   // stopped before they began
@@ -36,7 +45,7 @@ type Server struct {
 }
 
 func newServer() *Server {
-	return &Server{client: web.NewClient(), pages: map[int]*page{}, calls: map[int64]func(){}, early: map[int64]bool{}, events: make(chan Event, 256), ended: make(chan struct{})}
+	return &Server{client: web.NewClient(), stores: &script.Stores{}, pages: map[int]*page{}, calls: map[int64]func(){}, early: map[int64]bool{}, events: make(chan Event, 256), ended: make(chan struct{})}
 }
 
 // page is a page that's open.
@@ -44,10 +53,13 @@ type page struct {
 	id    int
 	pg    *web.Page
 	parts *parts
+	js    *script.Scripts // nil: none run
+	first atomic.Bool     // its scripts were waited for
 
 	mu    sync.Mutex // the look's: one thing at a time
 	look  *look.Look
 	of    lookOf
+	made  [32]byte // the look's, of this markup
 	tiles []*View
 
 	pre struct { // the next windowful, drawn before it's asked for
@@ -95,6 +107,13 @@ func (s *Server) end() {
 	}
 	for _, p := range s.pages {
 		p.parts.stop()
+		p.stopScripts()
+	}
+}
+
+func (p *page) stopScripts() {
+	if p.js != nil {
+		p.js.Stop()
 	}
 }
 
@@ -132,7 +151,7 @@ func (s *Server) say(e Event) {
 func (s *Server) Next(_ int, evs *[]Event) error {
 	add := func(e Event) {
 		for i, o := range *evs {
-			if o.Page == e.Page && o.Kind == e.Kind && e.Kind != Says {
+			if o.Page == e.Page && o.Kind == e.Kind && e.Kind != Says && e.Kind != Went && e.Kind != Go {
 				(*evs)[i] = e
 				return
 			}
@@ -171,7 +190,7 @@ func (s *Server) Open(a *OpenArgs, o *Opened) error {
 	ctx, done := s.begin(a.N)
 	defer done()
 	s.mu.Lock()
-	client := s.client
+	client, stores := s.client, s.stores
 	s.mu.Unlock()
 	u, err := url.Parse(a.Addr)
 	if err != nil {
@@ -185,7 +204,12 @@ func (s *Server) Open(a *OpenArgs, o *Opened) error {
 			return err
 		}
 		t := time.Now()
-		r, err := client.Get(ctx, u, a.From)
+		var r *web.Response
+		if a.Post != nil {
+			r, err = client.Send(ctx, u, a.From, a.Post)
+		} else {
+			r, err = client.Get(ctx, u, a.From)
+		}
 		if err != nil {
 			return err
 		}
@@ -194,7 +218,11 @@ func (s *Server) Open(a *OpenArgs, o *Opened) error {
 		if r.URL.Fragment == "" {                                                              // sent on: the place asked for holds
 			r.URL.Fragment = u.Fragment
 		}
-		pg, err = web.Open(r, a.Scripts)
+		runs := slices.Contains(a.Scripts, "*") || slices.Contains(a.Scripts, web.Site(r.URL))
+		if pg, err = web.Open(r, runs); err == nil {
+			o.Scripts = pg.Scripts()
+			o.Runs = runs && o.Scripts > 0
+		}
 		return err
 	})
 	if err != nil {
@@ -206,6 +234,21 @@ func (s *Server) Open(a *OpenArgs, o *Opened) error {
 	o.Addr, o.Title, o.Refresh = pg.URL.String(), pg.Title(), pg.Refresh()
 	p := &page{id: a.ID, pg: pg}
 	p.parts = newParts(client, pg, func() { s.say(Event{Page: a.ID, Kind: More}) })
+	if o.Runs {
+		p.js = script.New(pg, script.Options{
+			Client: client, Stores: stores, W: cmp.Or(a.W, 900), H: cmp.Or(a.H, 1200),
+			On: func(kind, text string) {
+				if kind == script.Stopped {
+					kind = Scripts
+				}
+				s.say(Event{Page: a.ID, Kind: kind, Text: text})
+			},
+			Act: func(act web.Action) { s.say(Event{Page: a.ID, Kind: Go, Act: &act}) },
+			Went: func(addr string, n int, new, jump bool) {
+				s.say(Event{Page: a.ID, Kind: Went, Text: addr, N: n, New: new, Jump: jump})
+			},
+		})
+	}
 	s.mu.Lock()
 	old := s.pages[a.ID]
 	s.pages[a.ID] = p
@@ -213,7 +256,19 @@ func (s *Server) Open(a *OpenArgs, o *Opened) error {
 	if old != nil {
 		old.shut()
 	}
+	if p.js != nil {
+		p.js.Start()
+	}
 	return nil
+}
+
+// settle waits for the scripts of a page that's shown the first time.
+func (p *page) settle(ctx context.Context) {
+	if p.js != nil && p.first.CompareAndSwap(false, true) {
+		t := time.Now()
+		p.js.Quiet(ctx, scriptWait)
+		log.Printf("web: %v for its scripts", time.Since(t).Round(time.Millisecond))
+	}
 }
 
 func (s *Server) Flow(a *FlowArgs, f *web.Flow) error {
@@ -221,7 +276,17 @@ func (s *Server) Flow(a *FlowArgs, f *web.Flow) error {
 	if err != nil {
 		return err
 	}
-	return safe(func() error { *f = *p.pg.Flow(a.Whole); return nil })
+	ctx, done := s.begin(a.N)
+	defer done()
+	return safe(func() error {
+		g := p.pg.Flow(a.Whole)
+		if p.js != nil && g.Words() < fewWords && !p.first.Load() { // else what there is, at once
+			p.settle(ctx)
+			g = p.pg.Flow(a.Whole)
+		}
+		*f = *g
+		return nil
+	})
 }
 
 func (s *Server) Click(a *ClickArgs, act *web.Action) error {
@@ -229,7 +294,48 @@ func (s *Server) Click(a *ClickArgs, act *web.Action) error {
 	if err != nil {
 		return err
 	}
-	return safe(func() error { *act = p.pg.Click(a.Node); return nil })
+	ctx, done := s.begin(a.N)
+	defer done()
+	return safe(func() (err error) {
+		if p.js != nil {
+			*act, err = p.js.Click(ctx, a.Node)
+			return err
+		}
+		*act = p.pg.Click(a.Node)
+		return nil
+	})
+}
+
+func (s *Server) Fill(a *FillArgs, act *web.Action) error {
+	p, err := s.page(a.ID)
+	if err != nil {
+		return err
+	}
+	ctx, done := s.begin(a.N)
+	defer done()
+	return safe(func() (err error) {
+		if p.js != nil {
+			*act, err = p.js.Fill(ctx, a.Node, a.Text)
+			return err
+		}
+		*act = p.pg.Fill(a.Node, a.Text)
+		return nil
+	})
+}
+
+func (s *Server) Back(a *BackArgs, _ *int) error {
+	if p, err := s.page(a.ID); err == nil && p.js != nil {
+		p.js.Back(a.To)
+	}
+	return nil
+}
+
+func (s *Server) Console(a *PageArgs, lines *[]string) error {
+	p, err := s.page(a.ID)
+	if err == nil && p.js != nil {
+		*lines = p.js.Console()
+	}
+	return err
 }
 
 func (s *Server) Picture(a *PictureArgs, g *Gray) error {
@@ -299,15 +405,24 @@ func (p *page) anchor(frag string) int {
 
 // lay makes the look, if it isn't what's wanted already.
 func (p *page) lay(ctx context.Context, a *LookArgs) error {
+	p.settle(ctx)
 	of := lookOf{a.W, a.H, p.pg.Changes(), p.parts.came(), a.Zoom}
 	if p.look != nil && p.of == of {
 		return nil
+	}
+	markup := p.pg.Markup()
+	made := sha256.Sum256(markup)
+	if was := p.of; p.look != nil && made == p.made { // a script changed nothing that shows
+		if was.changes = of.changes; was == of {
+			p.of = of
+			return nil
+		}
 	}
 	p.look, p.tiles = nil, nil // the old one's memory first
 	t := time.Now()
 	p.parts.start(ctx)
 	waited := time.Since(t)
-	l, err := look.New(ctx, p.pg.Markup(), look.Options{
+	l, err := look.New(ctx, markup, look.Options{
 		W: a.W, H: a.H, Zoom: a.Zoom, Base: p.pg.Base().String(), Script: p.pg.Scripting,
 		Bytes:   p.parts.bytes,
 		Picture: func(addr string) (look.Picture, bool) { return p.parts.picture(addr, a.W) },
@@ -319,7 +434,7 @@ func (p *page) lay(ctx context.Context, a *LookArgs) error {
 		return err
 	}
 	of.pics = p.parts.came()
-	p.look, p.of = l, of
+	p.look, p.of, p.made = l, of, made
 	log.Printf("web: as its site has it: %v, and %v waiting for its parts; %d px high", (time.Since(t) - waited).Round(time.Millisecond), waited.Round(time.Millisecond), l.Height())
 	return nil
 }
@@ -442,6 +557,9 @@ func (p *page) tile(ctx context.Context, y int) (*View, error) {
 
 func (s *Server) Leave(id int, _ *int) error {
 	if p, err := s.page(id); err == nil {
+		if p.js != nil {
+			p.js.Rest()
+		}
 		p.leave()
 		go debug.FreeOSMemory()
 	}
@@ -458,6 +576,7 @@ func (p *page) leave() {
 }
 
 func (p *page) shut() {
+	p.stopScripts()
 	p.parts.stop()
 	p.leave()
 }
@@ -479,7 +598,7 @@ func (s *Server) Shut(id int, _ *int) error {
 func (s *Server) Forget(_ int, _ *int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.client = web.NewClient()
+	s.client, s.stores = web.NewClient(), &script.Stores{}
 	return nil
 }
 
@@ -501,6 +620,22 @@ func (s *Server) watch() {
 		}
 		log.Printf("web: %d MB in use: stopping what's being done", n>>20)
 		s.mu.Lock()
+		scripts := false
+		for _, p := range s.pages { // the scripts first: the pages do without
+			if p.js != nil && p.js.Live() {
+				scripts = true
+				go p.js.TooMuch()
+			}
+		}
+		if scripts {
+			s.mu.Unlock()
+			if n < memMost {
+				time.Sleep(300 * time.Millisecond) // they let go of it
+				debug.FreeOSMemory()
+				continue
+			}
+			s.mu.Lock()
+		}
 		for _, stop := range s.calls {
 			stop()
 		}

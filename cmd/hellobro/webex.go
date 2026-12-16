@@ -45,6 +45,8 @@ func (w *webWin) exCmds(a *bro) []exCmd {
 		{"forward fw", "", "and on again", func(string) error { w.back(a, 1); return nil }},
 		{"reload r", "", "get the page again; stop getting one", func(string) error { w.reload(a); return nil }},
 		{"site look", "", "the page as its site has it, or as a book", func(string) error { w.flipSite(a); return nil }},
+		{"scripts js", "all, none", "run this site's scripts, or not (all: every site's)", func(arg string) error { return w.exScripts(a, arg) }},
+		{"console", "", "what the page's scripts said", func(string) error { return w.exConsole(a) }},
 		{"zoom", "percent", "its size, as its site has it: 75 to 300", func(arg string) error {
 			n, _, err := exNumber(arg)
 			if err != nil || n < webZooms[0] || n > webZooms[len(webZooms)-1] {
@@ -65,7 +67,7 @@ func (w *webWin) exCmds(a *bro) []exCmd {
 			return nil
 		}},
 		{"new", "address, or words", "open it in another window", func(arg string) error { a.openWeb(web.Address(arg)); return nil }},
-		{"forget", "", "forget the pages seen, and the sites' cookies", func(string) error {
+		{"forget", "", "forget the pages seen, the sites' cookies and what they stored", func(string) error {
 			a.mem.WebSeen = nil
 			if h := a.web.host; h != nil {
 				h.Forget()
@@ -139,6 +141,7 @@ var webKeys = [][2]string{
 	{"L  Alt+→", "forward"},
 	{"r", "get it again; stop"},
 	{"v", "the page as its site has it, or as a book"},
+	{"s", "run the site's scripts, or not"},
 	{"m", "the whole page, its menus too; or not"},
 	{"/", "look for a word on the page"},
 	{"+  −", "the text bigger, smaller"},

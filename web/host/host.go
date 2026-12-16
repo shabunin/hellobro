@@ -28,13 +28,19 @@ type Event struct {
 	Page int
 	Kind string // one of these
 	Text string
+	Act  *web.Action // Go's
+
+	// Went's: which of the page's addresses it is (Back), if it's a new one,
+	// and if it's a place in the page to go to.
+	N         int
+	New, Jump bool
 }
 
 const (
 	Changed = "changed" // the page: show it again (Flow, Look)
 	Titled  = "titled"  // Text: its title
 	Went    = "went"    // Text: its address now; the page is the same
-	Go      = "go"      // Text: where it wants to go
+	Go      = "go"      // Act: where it wants to go
 	Says    = "says"    // Text: what it has to say (alert)
 	Scripts = "scripts" // Text: why its scripts were stopped
 	More    = "more"    // pictures came after the page was laid out: Look again
@@ -50,18 +56,22 @@ type numbered interface{ number(int64) }
 // OpenArgs ask for a page. It's called ID from then on.
 type OpenArgs struct {
 	Call
-	ID      int
-	Addr    string
-	From    string // the page with the link
-	HTML    string // if it's one of ours, about:home: the page itself
-	Scripts bool
+	ID   int
+	Addr string
+	From string // the page with the link
+	HTML string // if it's one of ours, about:home: the page itself
+	Post *web.Post
+
+	Scripts []string // the sites whose scripts run (web.Site); "*": all
+	W, H    int      // the window, for them
 }
 
 // Opened is the page that came.
 type Opened struct {
 	Addr, Title string
 	Refresh     string // where it sends you on to
-	Scripts     int    // how many it has
+	Scripts     int    // how many it has,
+	Runs        bool   // and if they run
 	Size        int    // its bytes
 }
 
@@ -78,6 +88,14 @@ type (
 	ClickArgs struct {
 		PageArgs
 		Node int
+	}
+	FillArgs struct {
+		ClickArgs
+		Text string
+	}
+	BackArgs struct {
+		PageArgs
+		To int
 	}
 	PictureArgs struct {
 		PageArgs
@@ -216,6 +234,23 @@ func (h *Host) Click(ctx context.Context, id, node int) (act web.Action, err err
 	return act, err
 }
 
+// Fill types text in a field of page id, and Enter.
+func (h *Host) Fill(ctx context.Context, id, node int, text string) (act web.Action, err error) {
+	err = h.call(ctx, "Fill", &FillArgs{ClickArgs{PageArgs{ID: id}, node}, text}, &act)
+	return act, err
+}
+
+// Back takes page id to another of its addresses (Event.N).
+func (h *Host) Back(id, n int) {
+	h.rpc.Go("Server.Back", &BackArgs{PageArgs{ID: id}, n}, new(int), make(chan *rpc.Call, 1))
+}
+
+// Console is what page id's scripts said.
+func (h *Host) Console(ctx context.Context, id int) (lines []string, err error) {
+	err = h.call(ctx, "Console", &PageArgs{ID: id}, &lines)
+	return lines, err
+}
+
 // Picture is one of page id's, gray, and its own size.
 func (h *Host) Picture(ctx context.Context, id int, src string) (*image.Gray, image.Point, error) {
 	var g Gray
@@ -255,7 +290,7 @@ func (h *Host) Hit(ctx context.Context, id, y int, p image.Point) (node int, err
 func (h *Host) Leave(id int) { h.tell("Leave", id) }
 func (h *Host) Shut(id int)  { h.tell("Shut", id) }
 
-// Forget forgets the sites' cookies.
+// Forget forgets the sites' cookies, and what they stored.
 func (h *Host) Forget() { h.tell("Forget", 0) }
 
 func (h *Host) tell(what string, id int) {

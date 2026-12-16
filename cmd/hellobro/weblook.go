@@ -6,6 +6,7 @@ package main
 // this was asked for; the key v goes between them, and the place stays.
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -118,6 +119,9 @@ func (w *webWin) lookLay(a *bro) {
 	}
 	if w.look.of.page == want.page && w.look.of.size == want.size && w.look.of.zoom == want.zoom && w.look.view != nil {
 		args.Y, args.Nodes = w.look.view.Y, nil // only what's on the page changed
+		if s.fresh {
+			args.Y = 0
+		}
 	}
 	w.lookDo(a, want, func(ctx context.Context, h *host.Host) (*host.View, error) { return h.Look(ctx, s.page, args) })
 	w.look.there = true
@@ -158,7 +162,13 @@ func (w *webWin) lookDo(a *bro, want lookSpec, do func(context.Context, *host.Ho
 			}
 			s := w.stop()
 			if w.look.there {
-				s.frag, s.part = "", 0
+				s.frag, s.part, s.fresh = "", 0, false
+			}
+			if was := w.look.view; was != nil && w.shown && w.look.turns == 0 && was.Y == v.Y && was.Height == v.Height && bytes.Equal(was.Pix, v.Pix) {
+				w.look.view, w.look.of = v, want // a script changed nothing that shows
+				w.drawBar(a)
+				a.Mark(w.bar, true)
+				return
 			}
 			w.look.view, w.look.of = v, want
 			w.lookAt(a, s)
@@ -302,7 +312,7 @@ func (w *webWin) lookTap(a *bro, p image.Point) {
 		w.lookPress(a, id)
 		return
 	}
-	if s := w.stop(); s.scripts > 0 { // a script may hear of a tap anywhere
+	if s := w.stop(); s.runs { // a script may hear of a tap anywhere
 		h, y := a.webHost(), v.Y
 		if h == nil {
 			return
@@ -310,7 +320,7 @@ func (w *webWin) lookTap(a *bro, p image.Point) {
 		go func() {
 			id, err := h.Hit(context.Background(), s.page, y, p.Sub(r.Min))
 			a.Do(func() {
-				if w.gone || w.stop() != s || w.look.view != v {
+				if w.gone || w.stop() != s || w.look.view != v || w.look.doing != nil {
 					return
 				}
 				if err != nil || id == 0 {

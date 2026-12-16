@@ -44,8 +44,14 @@ type webSeenPage struct {
 // webStop is a page on the way back or forward.
 type webStop struct {
 	addr, title string
-	page        int // in the pages' process; 0: to be got again
-	scripts     int // how many of its scripts run
+	page        int  // in the pages' process; 0: to be got again
+	scripts     int  // how many it has,
+	runs        bool // and if they run
+	state       int  // which of the page's own addresses it is (host.Event.N)
+	alone       int  // how often it took us on by itself, since
+	tapped      bool // it was tapped
+	fresh       bool // a script made it another page: from its top
+	said        bool // that it has little in it
 	whole       bool
 	changes     int      // how often its tree changed
 	pos         book.Pos // the place in it,
@@ -116,9 +122,10 @@ func (s *webStop) leave() {
 // --- getting a page ---
 
 // get gets addr for stop at (webPush: a new one after that shown).
-func (w *webWin) get(a *bro, addr string, at int) { w.getFrom(a, addr, at, 0) }
+func (w *webWin) get(a *bro, addr string, at int) { w.getFrom(a, addr, at, 0, nil) }
 
-func (w *webWin) getFrom(a *bro, addr string, at, hops int) {
+// getFrom gets it after hops of being sent on, with what a form sends.
+func (w *webWin) getFrom(a *bro, addr string, at, hops int, post *web.Post) {
 	if w.load != nil {
 		w.load.cancel()
 		w.load = nil
@@ -135,7 +142,8 @@ func (w *webWin) getFrom(a *bro, addr string, at, hops int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	load := &webLoad{addr: addr, cancel: cancel, page: w.newPage(a)}
 	w.load = load
-	args := host.OpenArgs{ID: load.page, Addr: addr}
+	size := w.cssSize(a)
+	args := host.OpenArgs{ID: load.page, Addr: addr, Post: post, Scripts: a.mem.WebScripts, W: size.X, H: size.Y}
 	if s := w.stop(); s != nil {
 		args.From = s.addr
 	}
@@ -181,10 +189,10 @@ func (w *webWin) got(a *bro, load *webLoad, pg host.Opened, at, hops int, err er
 		return
 	}
 	if to := pg.Refresh; to != "" && hops < webHopsMax {
-		w.getFrom(a, to, at, hops+1)
+		w.getFrom(a, to, at, hops+1, nil)
 		return
 	}
-	s := &webStop{addr: pg.Addr, title: pg.Title, page: load.page, scripts: pg.Scripts}
+	s := &webStop{addr: pg.Addr, title: pg.Title, page: load.page, scripts: pg.Scripts, runs: pg.Runs, alone: hops}
 	if u, err := url.Parse(pg.Addr); err == nil {
 		s.frag = u.Fragment
 	}
@@ -277,8 +285,14 @@ func (w *webWin) back(a *bro, d int) {
 	if w.notePlace(a) {
 		a.mem.save()
 	}
-	w.stop().leave()
+	was := w.stop()
+	was.leave()
 	w.at = n
+	if s := w.stop(); s.page == was.page && s.state != was.state && s.runs { // its scripts show it
+		if h := a.webHost(); h != nil {
+			h.Back(s.page, s.state)
+		}
+	}
 	w.show(a)
 }
 
@@ -354,7 +368,7 @@ func (w *webWin) atFrag(old *webStop, frag string) *webStop {
 func (w *webWin) event(a *bro, s *webStop, e host.Event) {
 	switch e.Kind {
 	case host.Changed:
-		s.changes++
+		w.changed(s.page)
 		w.settled(a)
 	case host.More:
 		if w.asSite() {
@@ -369,14 +383,9 @@ func (w *webWin) event(a *bro, s *webStop, e host.Event) {
 			w.drawTitle(a)
 		}
 	case host.Went:
-		s.addr = e.Text
-		a.wm.changed = time.Now()
-		if a.shows(w) && w.ex == nil {
-			w.drawBar(a)
-			a.Mark(w.bar, true)
-		}
+		w.went(a, s, e)
 	case host.Go:
-		w.get(a, e.Text, webPush)
+		w.goes(a, s, e.Act)
 	case host.Says:
 		a.Notify(e.Text)
 	case host.Scripts:
@@ -398,6 +407,9 @@ func (a *bro) webRemember(s *webStop) {
 
 // webTitled keeps s's title, which its scripts changed.
 func (a *bro) webTitled(s *webStop) {
+	if s.title == "" {
+		s.title = web.Short(s.addr)
+	}
 	for i := range a.mem.WebSeen {
 		if p := &a.mem.WebSeen[i]; p.URL == s.addr {
 			p.Title = s.title // saved with the next page

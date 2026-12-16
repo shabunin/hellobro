@@ -963,8 +963,8 @@ commands, in columns over the page; any key or a tap takes it down.
 Web pages, and HTML files on the Kobo, set to be read: in the reader's
 font, black on white, a screenful at a time like a book. It's for
 documentation, wikis, blogs, the news. Or, with **v**, as the site has
-it: its columns, menus and colours, in grays. Scripts don't run yet, so
-web apps (mail, maps, videos) don't work.
+it: its columns, menus and colours, in grays. A site's scripts run if you
+let them (**s**): many sites' pages are made by them.
 
 - Open it from a new window (the **Browser** tile) or the switcher. Its
   start page has the pages seen last, and **Files on this Kobo**: HTML,
@@ -984,12 +984,27 @@ web apps (mail, maps, videos) don't work.
   and taps work as in a book; + and − are its zoom then. Pages open the
   way the last was shown.
 - A **+** before a line opens what's folded there.
+- **Fields and buttons** are in brackets: tap `[your name ___]` and type on
+  the line at the foot, then Enter, which also sends a form with one field;
+  `[ ]` ticks, `[All regions …]` is a list to pick from, `[Send]` sends.
+  Files can't be sent.
+- **JS** on the bar (or s) runs the site's scripts, from then on, and not
+  again. It's kept for each site; none run till you say so. `:scripts all`
+  runs every site's, `:scripts none` no one's. If a page is empty, or says
+  it needs JavaScript, that's the key.
+- With scripts a page comes first as it was sent, then changes as they
+  run: a moment for a small one, many seconds on the Kobo for a big one.
+  Nothing is animated, clocks stop 20 s after the last tap, and a page
+  whose scripts take too long or too much memory goes on without them.
+  Drawings (canvas), sound, video and chats that stay connected don't
+  work, nor do sites that check you're a common browser. `:console` shows
+  what a page's scripts said.
 - A table's rows are lines, their cells apart by a |. Pictures come a
   moment after the text; SVGs show as their description.
 - A window's page comes back after a restart, where it was left; so does
   a page opened from the start page.
-- The pages seen (60) are kept on the Kobo, cookies only till hellobro
-  ends. `:forget` drops both.
+- The pages seen (60) are kept on the Kobo; cookies, and what scripts
+  store, only till the last browser window closes. `:forget` drops them.
 
 | Key | |
 | --- | --- |
@@ -1000,6 +1015,7 @@ web apps (mail, maps, videos) don't work.
 | Backspace, H, Alt+← | back; L, Alt+→ forward |
 | r, Esc | get it again; stop |
 | v | as the site has it, or as a book |
+| s | run the site's scripts, or not |
 | m | the whole page, or only its text |
 | / | look for a word on the page (`:/` the next) |
 | + − | the text bigger, smaller |

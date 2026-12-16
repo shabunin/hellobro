@@ -16,9 +16,9 @@ run they freeze Nickel and draw an e-ink UI through FBInk.
   `pdf/`: PDFs, through MuPDF (cgo; `build-mupdf.sh` builds it once
   into `third_party/mupdf/`, not in git; `make` does when it's missing)
 - `web/`: the browser's pages (`webwin.go`), in a process of their own
-  (`hellobro --web`, `web/host`): got, kept as a live tree,
-  made `book`'s blocks; scripts' places are ready, none run yet
-  ([docs/browser.md](docs/browser.md))
+  (`hellobro --web`, `web/host`): got, kept as a live tree, made `book`'s
+  blocks or drawn as their sites have them (`web/look`), and their scripts
+  run (`web/script`) ([docs/browser.md](docs/browser.md))
 - `dict/`: StarDict dictionaries, for a word held in the reader
   (`bookdict.go`); `cmd/dictconv` makes them on the PC, of Wiktionary's
   ([docs/dictionaries.md](docs/dictionaries.md))
@@ -96,7 +96,8 @@ harness/relay.sh OUT                  # the relay, sshd playing the VPS
   kernel's HID debug file has them. `typed` is letters typed along a
   line, the cursor after them (`FAKE_SNAP_AREA=300`). `web` serves
   `harness/web` to the browser itself (`WEB_PORT`, 8091); `website` a
-  page as its site has it (`TIMEOUT=260`).
+  page as its site has it, `webapp` one its scripts make (both
+  `TIMEOUT=260`).
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).

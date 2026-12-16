@@ -187,3 +187,74 @@ func TestDecode(t *testing.T) {
 		t.Error("a huge one read")
 	}
 }
+
+// A page its scripts make: shown once they have, tapped, typed in, and gone
+// back in.
+func TestScripts(t *testing.T) {
+	h, evs := serve(t)
+	ctx := context.Background()
+	srv := site(t, map[string]string{
+		"/": `<title>app</title><div id=root></div><script src=app.js></script>`,
+		"/app.js": `const root = document.getElementById('root');
+			const show = () => { root.innerHTML = '<h1>' + location.pathname + '</h1><button>on</button><form><input name=q></form>';
+				root.querySelector('button').onclick = () => { history.pushState(null, '', '/two'); show(); };
+				root.querySelector('form').onsubmit = e => { e.preventDefault(); root.querySelector('h1').textContent = new FormData(e.target).get('q') } };
+			onpopstate = show; setTimeout(show, 100); setTimeout(() => { location.href = '/gone' }, 100000)`,
+	})
+	heard := func(kind string) Event {
+		t.Helper()
+		for {
+			select {
+			case e := <-evs:
+				if e.Kind == kind {
+					return e
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("no %q", kind)
+			}
+		}
+	}
+	says := func(want string) (button, field int) {
+		t.Helper()
+		f, err := h.Flow(ctx, 1, false)
+		if err != nil || len(f.Blocks) == 0 || f.Blocks[0].Spans[0].Text != want {
+			t.Fatalf("%+v, %v; want %q", f, err, want)
+		}
+		return f.Targets[0], f.Targets[1]
+	}
+	o, err := h.Open(ctx, OpenArgs{ID: 1, Addr: srv.URL, Scripts: []string{"elsewhere.org"}})
+	if err != nil || o.Scripts != 1 || o.Runs {
+		t.Fatalf("with scripts off: %+v, %v", o, err)
+	}
+	if o, err = h.Open(ctx, OpenArgs{ID: 1, Addr: srv.URL, Scripts: []string{"127.0.0.1"}}); err != nil || !o.Runs {
+		t.Fatalf("%+v, %v", o, err)
+	}
+	b, in := says("/")
+	if act, err := h.Click(ctx, 1, b); err != nil || !act.Changed {
+		t.Fatalf("the button: %+v, %v", act, err)
+	}
+	if e := heard(Went); e.Text != srv.URL+"/two" || e.N != 1 || !e.New {
+		t.Errorf("went %+v", e)
+	}
+	if _, in = says("/two"); in == 0 {
+		t.Fatal("no field")
+	}
+	if act, err := h.Click(ctx, 1, in); err != nil || act.Ask == nil || act.Ask.ID != in {
+		t.Errorf("the field: %+v, %v", act, err)
+	}
+	if act, err := h.Fill(ctx, 1, in, "typed"); err != nil || !act.Changed || act.URL != "" {
+		t.Errorf("filled: %+v, %v", act, err)
+	}
+	says("typed")
+	v, err := h.Look(ctx, 1, LookArgs{W: 400, H: 300, Zoom: 1})
+	if err != nil || len(v.Spots) < 2 {
+		t.Fatalf("as its site has it: %+v, %v", v, err)
+	}
+	h.Back(1, 0)
+	if e := heard(Went); e.N != 0 || e.New {
+		t.Errorf("went back %+v", e)
+	}
+	heard(Changed)
+	says("/")
+	h.Shut(1)
+}

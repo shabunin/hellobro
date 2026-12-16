@@ -27,7 +27,8 @@ import (
 const (
 	partsAtOnce = 4
 	partsMem    = 48 << 20         // a page's parts, together
-	partsWait   = 15 * time.Second // for its sheets, and all the layout asks for,
+	partsWait   = 15 * time.Second // for its sheets,
+	askedWait   = 4 * time.Second  // for all the layout asks for then,
 	picsWait    = 5 * time.Second  // for its pictures: those after it come when they come
 	drawWait    = 3 * time.Second  // and for a windowful's backgrounds
 	picsFirst   = 60
@@ -38,6 +39,7 @@ const (
 type parts struct {
 	client *web.Client
 	pg     *web.Page
+	from   string // its address
 	ctx    context.Context
 	stop   func()
 	slots  chan struct{}
@@ -62,7 +64,7 @@ type part struct {
 
 func newParts(c *web.Client, pg *web.Page, more func()) *parts {
 	ctx, stop := context.WithCancel(context.Background())
-	return &parts{client: c, pg: pg, ctx: ctx, stop: stop, slots: make(chan struct{}, partsAtOnce), more: more, m: map[string]*part{}}
+	return &parts{client: c, pg: pg, from: pg.URL.String(), ctx: ctx, stop: stop, slots: make(chan struct{}, partsAtOnce), more: more, m: map[string]*part{}}
 }
 
 // came counts the times pictures came after a layout without them.
@@ -118,7 +120,7 @@ func (p *parts) fetch(addr string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 40*time.Second)
 	defer cancel()
-	r, err := p.client.Part(ctx, u, p.pg.URL.String())
+	r, err := p.client.Part(ctx, u, p.from)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +187,7 @@ func (p *parts) start(ctx context.Context) {
 		p.want(a)
 	}
 	wait(pics, picsWait)
+	p.wait(askedWait)
 }
 
 // bytes is addr's, for the layout: what isn't here in time, it goes

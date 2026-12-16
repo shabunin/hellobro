@@ -47,6 +47,7 @@ type remembered struct {
 	WebSite     bool                 `json:"web-site,omitempty"`      // pages open as their sites have them (weblook.go),
 	WebZoom     int                  `json:"web-zoom,omitempty"`      // at this zoom, percent
 	WebPx       int                  `json:"web-px,omitempty"`        // its text's size
+	WebScripts  []string             `json:"web-scripts,omitempty"`   // the sites whose scripts run; "*": all (webjs.go)
 	Airplane    *radiosWere          `json:"airplane,omitempty"`      // airplane mode's on: the radios it turned off (radio.go)
 	dir         string
 }

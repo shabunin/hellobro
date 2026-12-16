@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"image"
 	"log"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -235,12 +236,22 @@ func (w *webWin) laidOut(a *bro, laid webLaid, flow *web.Flow, pages []book.Page
 		a.Notify("can't lay the page out: " + err.Error())
 		flow, pages = &web.Flow{}, nil
 	}
+	was, frag := w.laid, w.stop().frag
+	was.changes = laid.changes
+	if w.shown && frag == "" && was == laid && !w.stop().fresh && w.flow != nil && reflect.DeepEqual(w.flow.Blocks, flow.Blocks) {
+		w.flow, w.pages, w.laid = flow, pages, laid // a script changed nothing that shows
+		w.drawBar(a)
+		a.Mark(w.bar, true)
+		return
+	}
 	if w.laid.page != laid.page || w.laid.changes != laid.changes || w.laid.whole != laid.whole {
 		w.focus = "" // the links are numbered anew
 	}
 	w.flow, w.pages, w.laid = flow, pages, laid
+	w.stop().fresh = false
 	w.findPlace()
 	w.needPics(a)
+	w.little(a)
 	if a.shows(w) {
 		w.draw(a)
 	}
@@ -343,7 +354,14 @@ func (w *webWin) draw(a *bro) {
 	case w.laying != nil:
 		note("laying out…", kobo.Mid)
 	case len(w.pages) == 0 || len(w.pages) == 1 && len(w.pages[0].Items) == 0:
-		note("nothing to read on this page (v: as the site has it)", kobo.Mid)
+		switch {
+		case s.scripts > 0 && !s.runs:
+			note("this page is made by its scripts (s: run them)", kobo.Mid)
+		case s.runs:
+			note("nothing to read here yet; its scripts may be at it still", kobo.Mid)
+		default:
+			note("nothing to read on this page (v: as the site has it)", kobo.Mid)
+		}
 		w.shown = true
 	default:
 		for _, pg := range w.seen() {
@@ -405,7 +423,7 @@ func (p *webPic) scaled(size image.Point) *image.Gray {
 // --- the bar ---
 
 func (w *webWin) barTools() (tools []barBtn, drops []string) {
-	return []barBtn{{id: "back"}, {id: "forward"}, {id: "reload"}, {id: "whole"}, {id: "site"}}, []string{"whole", "forward", "reload", "site"}
+	return []barBtn{{id: "back"}, {id: "forward"}, {id: "reload"}, {id: "whole"}, {id: "site"}, {id: "scripts", label: "JS"}}, []string{"whole", "forward", "reload", "scripts", "site"}
 }
 
 func (w *webWin) counter() string {
@@ -450,9 +468,9 @@ func (w *webWin) barItems(a *bro) []barItem {
 	var items []barItem
 	s := w.stop()
 	for _, b := range w.btns {
-		on := b.id == "whole" && s != nil && s.whole && !w.asSite() || b.id == "site" && w.site
+		on := b.id == "whole" && s != nil && s.whole && !w.asSite() || b.id == "site" && w.site || b.id == "scripts" && s != nil && s.runs
 		off := b.id == "back" && w.at == 0 || b.id == "forward" && w.at+1 >= len(w.stops) ||
-			b.id == "prev" && w.atStart() || b.id == "next" && w.atEnd() || b.id == "whole" && w.asSite()
+			b.id == "prev" && w.atStart() || b.id == "next" && w.atEnd() || b.id == "whole" && w.asSite() || b.id == "scripts" && (s == nil || s.scripts == 0)
 		items = append(items, barItem{id: b.id, r: b.r, paint: func(c kobo.Canvas, r image.Rectangle) {
 			b.r = r
 			drawBarBtn(c, a, b, on, off, func(c kobo.Canvas, r image.Rectangle, ink, bg uint8) bool {
@@ -527,6 +545,8 @@ func (w *webWin) barPress(a *bro, id string) {
 		w.flipWhole(a)
 	case "site":
 		w.flipSite(a)
+	case "scripts":
+		w.exDo(a, "scripts")
 	case "address":
 		w.exOpen(a, "open ")
 	case "prev":
@@ -623,48 +643,6 @@ func (w *webWin) follow(a *bro, link string) {
 	w.click(a, n, nil)
 }
 
-// click taps element n of the page shown, and does what came of it; nothing
-// is what none, if it isn't nil, is for.
-func (w *webWin) click(a *bro, n int, none func()) {
-	s, h := w.stop(), a.webHost()
-	if h == nil {
-		return
-	}
-	page := s.page
-	go func() {
-		act, err := h.Click(context.Background(), page, n)
-		a.Do(func() {
-			if w.gone || w.stop() != s || s.page != page { // gone elsewhere meanwhile
-				return
-			}
-			if act.Changed {
-				s.changes++
-			}
-			switch {
-			case err == host.ErrGone:
-				return
-			case err != nil:
-				a.Notify(err.Error())
-			case act.URL != "":
-				w.get(a, act.URL, webPush)
-				return
-			case act.Frag != "":
-				w.toFrag(a, act.Frag)
-				return
-			case act.Say != "":
-				a.Notify(act.Say)
-			case none != nil && !act.Changed:
-				none()
-				return
-			}
-			w.shown = w.shown && !w.asSite() // a link's still shown pressed
-			if a.shows(w) {
-				w.draw(a)
-			}
-		})
-	}()
-}
-
 func invertGray(g *image.Gray, r image.Rectangle) {
 	r = r.Intersect(g.Rect)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
@@ -732,7 +710,10 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 		}
 		w.ex = nil
 		a.vkAsk(false)
-		if ok {
+		switch {
+		case ok && e.do != nil:
+			e.do(e.text)
+		case ok:
 			w.exDo(a, e.text)
 		}
 		if !w.gone && !a.overlay() {
@@ -779,6 +760,8 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 		w.flipWhole(a)
 	case ch == "v":
 		w.flipSite(a)
+	case ch == "s":
+		w.exDo(a, "scripts")
 	case ch == "q":
 		w.get(a, webHome, webPush)
 	case code == kobo.KeySpace || code == 106 || code == 109 || code == 108 || ch == "j" || ch == "l" || ch == "n":

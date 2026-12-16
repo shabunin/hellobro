@@ -1,7 +1,6 @@
 # The browser, inside
 
-How to use it is in [usage.md](usage.md#browser). This is how it's made,
-and where scripts will go.
+How to use it is in [usage.md](usage.md#browser). This is how it's made.
 
 ## A page's way to the screen
 
@@ -27,11 +26,11 @@ The other way (`v`, `weblook.go`): `Page.Markup` writes the tree out, and
 [onerender](../third_party/one/README.md), which reads the style sheets,
 then draws a windowful, which becomes grays. Each element is written with
 its number in the page (`data-hb`), so what's tapped there is found here:
-links, `<details>` and, later, scripts are the page's, in both ways.
+links, `<details>` and scripts are the page's, in both ways.
 
 - The sheets, fonts and pictures are got a few at a time, before the
   layout asks for them one by one (`web/host/parts.go`). It waits 15 s
-  for sheets, 5 for pictures; those that come later have it laid out
+  for sheets, 5 for pictures, 4 for the rest; those that come later have it laid out
   again (`host.More`).
 - The next screenful starts with the line the last one cut, under the
   site's own bar if it has one that stays (`Look.Next`, `Look.Bar`). It's
@@ -50,11 +49,12 @@ than the Kobo has. So the pages live in `hellobro --web` (`web/host`,
 `webhost.go`), started with the first browser window and let go with the
 last, spoken to with net/rpc over its stdin and stdout. It's the first to
 go when the Kobo runs out of memory (`oom_score_adj`), and nicer than the
-terminals. It stops what it's doing at 420 MB, and ends itself at 520.
-When it's gone, the windows say so, and `r` gets the page again.
+terminals. It stops the pages' scripts at 420 MB, then what it's doing,
+and ends itself at 520. When it's gone, the windows say so, and `r` gets
+the page again.
 
-What happens in a page without being asked (pictures came late, later what
-its scripts do) comes back as events (`host.Event`).
+What happens in a page without being asked (pictures came late, what its
+scripts do) comes back as events (`host.Event`).
 
 ## Taps
 
@@ -66,33 +66,57 @@ the first thing to change a page: its `open` goes on or off in the tree,
 and the flow is made again. The window keeps its place by the element
 shown, not by a number, so what's added above doesn't move it.
 
-## Scripts, later
+A form's controls are the page's own too (`web/form.go`): a field's tap
+comes back as a question (`Action.Ask`), typed on the window's line and put
+in by `Page.Fill`; a button's as an address, with what's posted.
 
-They're left in the tree, and nothing runs them yet. What's there for
-them already: the tree kept live, taps as clicks on nodes, pages made
-again after a change, the place kept, all of it off the main loop. What's
-to be made:
+## Scripts
 
-- **An engine.** [goja](https://github.com/dop251/goja) looks right: it's
-  all Go (no cgo, so it stays in the static build and its tests run on
-  the PC), and can be interrupted. Tried on its own, it takes classes,
-  async, generators and `?.`. It's an interpreter, so slow: a loop of
-  300,000 steps took 0.14 s on the PC, 3 s under qemu-arm. It has no
-  modules: they'd be bundled first.
-- **The DOM** for it, over `html.Node`: `querySelector`, `textContent`,
-  `classList`, `createElement`, `addEventListener`, and a `fetch` through
-  the page's `Client`. A little of it opens most documentation; the big
-  frameworks want nearly all.
-- **A loop for each page**: one goroutine that owns its tree and runs its
-  scripts, timers and clicks in turn, in place of `Page.mu`. It tells the
-  window when the tree changed by itself, not only after a tap.
-- **Changes gathered** before the screen hears of them, as the pictures
-  are now (`webSettle`): e-ink can't follow an animation.
-- **Limits**: a time for each script (goja's `Interrupt`), a switch for
-  each site, off at first. hellobro is root on the Kobo: a script gets the
-  page and the web, never a file (`Page.resolve`), nor another site's
-  answers.
-- `scripting` in `page.go` to true then, for `<noscript>`.
+`web/script` runs them, for the sites they were let run for (`webjs.go`,
+`web-scripts` in hellobro.json). The engine is
+[sobek](https://github.com/grafana/sobek), goja with modules: all Go, so
+it's in the static build and its tests run on the PC, and it can be
+interrupted. It's an interpreter: on the PC React's own site takes it 0.8 s,
+small pages some 10 ms, and the Kobo is ten times slower or more.
 
-Before that, or beside it: tables in columns, forms, SVGs, PDFs opened in
-the reader, pages kept to read offline.
+- **The DOM** is the page's tree (`web.Page`), which both ways of showing
+  it read. What's called often is Go (`dom.go`: nodes, live lists,
+  selectors by cascadia); the wide and shallow rest is `prelude.js`:
+  events, fetch, styles, forms, history, storage, custom elements and
+  shadows, observers, URL, Intl for English. It's run once for a page,
+  which takes 6 ms on the PC. Where something is on the screen isn't known
+  to it: all that shows is as wide as the window and a line high, and
+  whatever waits to come into sight is in sight at once. A canvas takes
+  drawing and shows nothing.
+- **Code the engine doesn't know** (async generators, `super` in a private
+  field) is written again by esbuild (`rewrite.go`), if it's there at all.
+- **A loop for each page** (`script.go`): one goroutine, a turn at a time
+  (a script, a timer, an answer, a tap), with the page's lock held, so
+  nothing shows half a change. Scripts go in a browser's order: plain,
+  deferred and modules, then async. Their code is got and compiled aside.
+- **What changed is told together**, 0.4 s after the last change, 2 s after
+  the first. If nothing that shows is new, the window isn't drawn. A page
+  with hardly a word in it waits for its scripts (8 s at most) before it
+  shows, and so does one to be laid out as its site has it, as that's dear.
+- **History**: `pushState` and places in the page are steps of the
+  window's way back, and going back there is `popstate` (`host.Event.N`,
+  `Host.Back`). Where a page would take you by itself before it's been
+  tapped replaces it, five times at most.
+- **Limits**: a turn 20 s, all of them 60 since the page came or was
+  tapped, timers for 20 s after that, six requests at once. Too long or too
+  much memory, and the page's scripts end; the page stays, links and all.
+
+What a script may have: its page, the web as a browser gives it (`ask.go`:
+other sites' answers only if they allow it, cookies that aren't its own to
+read kept from it), and what it stores, up to 5 MB a site, while the
+browser's open. Never the Kobo's files, unless it's a page of the Kobo's
+own, and never the home network from a page that isn't on it. What it says
+isn't in the log, as that's copied about: `HELLOBRO_WEB_CONSOLE=1` puts it
+there, `:console` shows it.
+
+To try a site on the PC there's the harness, or `web/host` from a small
+program. What's known not to work: IndexedDB, canvas, workers, WebSockets,
+scripts over 8 MB (Bluesky's), and GitHub's pages are too much memory.
+
+To come, maybe: tables in columns, SVGs in a book's way, PDFs opened in the
+reader, pages kept to read offline, files sent.

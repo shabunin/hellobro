@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/image/font"
+
 	"hellobro/ink"
 	"hellobro/ink/inkkobo"
 	"hellobro/ink/text"
@@ -22,7 +24,15 @@ import (
 )
 
 // exLine is a ":" command being typed.
-type exLine struct{ text string }
+type exLine struct {
+	text string
+
+	// A question instead: what's asked, if what's typed isn't to be seen,
+	// and what's done with it.
+	ask    string
+	secret bool
+	do     func(text string)
+}
 
 // exCmd is a ":" command: its names (the first the one shown, then the
 // short ones), what it takes, as the line hints it, what it's for (in
@@ -149,7 +159,14 @@ func (a *bro) drawEx(r image.Rectangle, e *exLine, cmds []exCmd) {
 		a.exUI = &exUI{a: a}
 	}
 	u := a.exUI
-	u.text, u.hint = e.text, exHint(cmds, e.text)
+	u.text, u.hint = ":"+e.text, exHint(cmds, e.text)
+	if e.do != nil {
+		text := e.text
+		if e.secret {
+			text = strings.Repeat("•", len([]rune(text)))
+		}
+		u.text, u.hint = e.ask+": "+text, "Enter · Esc"
+	}
 	a.inkPaint(&u.pane, r, u.Layout)
 	a.Mark(r, true)
 }
@@ -169,7 +186,7 @@ func (u *exUI) Layout(gtx ink.Ctx) ink.Dims {
 	small := th.Face(gtx, th.TextSize*0.85, text.Regular)
 	pad := gtx.Dp(th.Pad * 1.5)
 	base := (size.Y-text.Height(f))/2 + text.Ascent(f)
-	s := text.Fit(f, ":"+u.text, size.X*3/5-pad)
+	s := fitEnd(f, u.text, size.X*3/5-pad)
 	ink.TextAt(gtx.Ops, f, pad, base, s, th.Fg)
 	cx := pad + text.Width(f, s) + gtx.Dp(1)
 	ink.Fill(gtx.Ops, image.Rect(cx, size.Y/4, cx+max(gtx.Dp(2), 3), size.Y-size.Y/4), th.Fg) // the caret
@@ -181,7 +198,7 @@ func (u *exUI) Layout(gtx ink.Ctx) ink.Dims {
 // exKey types a key into the line: done when it's to run (ok) or be
 // left (Esc, Backspace on nothing).
 func exKey(e *exLine, code uint16, ch string) (done, ok bool) {
-	if code == kobo.KeyBackspace && e.text == "" {
+	if code == kobo.KeyBackspace && e.text == "" && e.do == nil {
 		return true, false
 	}
 	return nameKey(&e.text, code, ch)
@@ -194,4 +211,16 @@ func exNumber(arg string) (n int, pct bool, err error) {
 		return 0, false, fmt.Errorf("a page, please: :12, or :40%%")
 	}
 	return n, pct, nil
+}
+
+// fitEnd is s, or as much of its end as fits w: where the caret is.
+func fitEnd(f font.Face, s string, w int) string {
+	if text.Width(f, s) <= w {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 1 && text.Width(f, "…"+string(r)) > w {
+		r = r[1:]
+	}
+	return "…" + string(r)
 }

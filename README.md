@@ -21,7 +21,7 @@ and written in Go.
 - **Terminals**: SSH to your computers, or Alpine Linux on the Kobo
 - **Books**: EPUBs and PDFs, with dictionaries
 - **Browser**: documentation, wikis and HTML files, set like a book, or
-  as their sites have them
+  as their sites have them; with their scripts, for the sites you say
 - **Notebooks**: write with the pen; an AI that answers your handwriting, if you like
 - **Calendar**: events and tasks, synced over CalDAV or from Google; the agenda on the sleep screen
 - **Music**: Linux players in Alpine, to Bluetooth headphones
