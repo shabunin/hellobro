@@ -15,6 +15,12 @@ hellobro takes the screen over from Nickel, draws its own e-ink UI, and
 gives Nickel back when you leave. It's built for the Kobo Elipsa (N604)
 and written in Go.
 
+> **This is my own.** I make hellobro for myself, for my Kobo and how I
+> use it, so there's no support, and no promise that it works on yours.
+> You're welcome to take it and change it for your own needs; an AI
+> agent is probably the easiest way, and [AGENTS.md](AGENTS.md) is there
+> for it.
+
 ## What it does
 
 - **Windows** like i3: tiling, workspaces, i3's keys and IPC
