@@ -310,6 +310,19 @@ func (s *Server) Click(a *ClickArgs, act *web.Action) error {
 	})
 }
 
+func (s *Server) Address(a *ClickArgs, addr *string) error {
+	p, err := s.page(a.ID)
+	if err != nil {
+		return err
+	}
+	_, done := s.begin(a.N)
+	defer done()
+	return safe(func() error {
+		*addr = p.pg.Address(a.Node)
+		return nil
+	})
+}
+
 func (s *Server) Fill(a *FillArgs, act *web.Action) error {
 	p, err := s.page(a.ID)
 	if err != nil {

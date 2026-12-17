@@ -64,6 +64,7 @@ func (w *webWin) exCmds(a *bro) []exCmd {
 			a.setWebPx(n)
 			return nil
 		}},
+		{"tab t tabopen", "address, or words", "open it in a tab beside", func(arg string) error { w.openTab(a, web.Address(arg)); return nil }},
 		{"new", "address, or words", "open it in another window", func(arg string) error { a.openWeb(web.Address(arg)); return nil }},
 		{"forget", "", "forget the pages seen, the sites' cookies and what they stored", func(string) error {
 			a.mem.WebSeen = nil
@@ -128,11 +129,16 @@ func (w *webWin) find(a *bro, word string) error {
 
 // webKeys are the browser's keys, for its sheet.
 var webKeys = [][2]string{
+	{"f", "follow a link: type the letters on it"},
+	{"F", "the same, in a tab beside"},
+	{"Y  y", "copy a link's address, by its letters; the page's"},
 	{"o  Ctrl+L", "an address, or words to look for"},
+	{"t", "the same, in a tab beside"},
 	{"e", "the address shown, to change"},
+	{"gt  gT", "the next tab, the one before"},
 	{"Space → ↓ PgDn  j l n", "the next screenful"},
 	{"← ↑ PgUp  h k p", "the one before"},
-	{"Home  End", "the page's start, its end"},
+	{"Home gg  End G", "the page's start, its end"},
 	{"Tab  Shift+Tab", "the next link, the one before"},
 	{"Enter", "follow it"},
 	{"Backspace  H  Alt+←", "back"},

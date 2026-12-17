@@ -787,7 +787,8 @@ and centred text; and for PDFs, drawn by MuPDF (below).
 - Turn pages by tapping the right two thirds (on) or the left third
   (back), by a swipe across the page (to the left on, to the right
   back), or with Space, → ↓ PgDn, j, l (on) and ← ↑ PgUp, Backspace,
-  k, h (back). Home and End go to the chapter's start and end.
+  k, h (back). Home and End go to the chapter's start and end, **gg** and
+  **G** to the book's (H comes back).
 - Over the page is a bar, as over a notebook's: **‹ All Books** (the
   shelf; q too), **☰** the contents, **Aa** the style panel, a ribbon
   for a bookmark (a PDF's has the select tool and its zoom too, below),
@@ -800,6 +801,11 @@ and centred text; and for PDFs, drawn by MuPDF (below).
   closes it, **go there** (or Enter) goes to it. Then **‹ back** is
   on the bar, after ‹ All Books: a tap on it comes back.
   A link to a whole chapter goes there at once.
+- **f** follows a link by its letters, **F** in a tab beside ([Links by
+  their letters](#links-by-their-letters)); a PDF's links too, which a
+  tap doesn't follow, and those to the web open in the browser. **H**
+  comes back, as ‹ back does. A tab opened with F is for looking
+  something up: the book is still left where its first window has it.
 - **s**, or a tap on **Aa**, opens the style panel, the reader's own: the fonts, each shown in itself
   (tap one), the size (a slider: the book's set again when the finger
   lifts; the sample under the panel follows it meanwhile, and + and −
@@ -825,10 +831,10 @@ and centred text; and for PDFs, drawn by MuPDF (below).
   a word cut short (`l’homme`) by what's left. `cmd/dictconv` makes one of
   [Wiktionary's](https://kaikki.org): see [docs/dictionaries.md](dictionaries.md).
 - Without the panel, **+** and **-** make the text bigger and smaller,
-  **f** (Shift+F back) goes through the fonts.
+  **a** (Shift+A back) goes through the fonts.
 - A book with fonts of its own (`@font-face` in its CSS) is set in them
   where its CSS asks for them, and the panel's fonts start with **Book's
-  own**. Picking one of the Kobo's fonts (in the panel, with **f** or
+  own**. Picking one of the Kobo's fonts (in the panel, with **a** or
   `:font`) turns them off for that book, and it's kept with its place;
   **Book's own** turns them back on. TTF, OTF, WOFF and obfuscated fonts
   are read; a WOFF2 isn't, and a font that can't be read leaves its text
@@ -1012,9 +1018,13 @@ let them (**s**): many sites' pages are made by them.
 
 | Key | |
 | --- | --- |
+| f, F | follow a link by its letters; in a tab beside ([below](#links-by-their-letters)) |
+| Y, y | copy a link's address, by its letters; the page's |
 | o, Ctrl+L | an address, or words; e: the one shown, to change |
+| t | an address, or words, in a tab beside |
+| gt, gT | the next tab, the one before |
 | Space, → ↓, PgDn, j l n | the next screenful; ← ↑ PgUp h k p the one before |
-| Home, End | the page's start, its end |
+| Home or gg, End or G | the page's start, its end |
 | Tab, Shift+Tab, Enter | the next link, the one before; follow it |
 | Backspace, H, Alt+← | back; L, Alt+→ forward |
 | r, Esc | get it again; stop |
@@ -1026,10 +1036,23 @@ let them (**s**): many sites' pages are made by them.
 | q | the start page |
 | : ? | a command; all of them, and the keys |
 
-`:new ADDRESS` opens another window, `:copy` copies the address, `:40%`
+`:tab ADDRESS` opens a tab beside, `:new ADDRESS` another window, `:copy` copies the address, `:40%`
 goes that far in, `:size 30` sets the size, `:zoom 200` the zoom of pages
 as their sites have them (75 to 300). An address typed after the
 : goes there too. How it works inside: [browser.md](browser.md).
+
+### Links by their letters
+
+As in Vimperator, in the browser and in books: **f** puts letters on
+every link that shows (in the browser on buttons, fields and what folds
+too). Type a link's letters, and it's followed, as if tapped. **F** opens
+it in a tab beside instead, and leaves the page as it was under it.
+Letters typed take off the labels they rule out; Backspace takes one
+back, Esc all of it.
+
+The tabs are i3's, so its keys work on them as well; **gt** and **gT** go
+to the next and the one before, Mod+Shift+Q closes one. With the last one
+closed the window is as it was before, full screen too.
 
 ## Notebooks
 

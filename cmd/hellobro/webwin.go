@@ -62,6 +62,8 @@ type webWin struct {
 	turns  int
 
 	focus   string // the link Tab went to
+	hints   *hints // the links' labels, while one's typed (webhints.go)
+	g       bool   // a g was typed: gg, gt, gT
 	settle  bool   // pictures came: shown in a moment, together (webPicsIn)
 	ex      *exLine
 	found   string // the words looked for last
@@ -117,6 +119,7 @@ func (a *bro) webStyle() bookStyle {
 
 func (w *webWin) place(a *bro, p kobo.Panel) {
 	p.Name = w.Title()
+	a.dropHints(&w.hints, a.shows(w))
 	w.p, w.btns, w.shown = p, nil, false
 	if p.Outer.Empty() {
 		return
@@ -319,6 +322,7 @@ func (w *webWin) draw(a *bro) {
 	if p.Outer.Empty() {
 		return
 	}
+	a.dropHints(&w.hints, a.shows(w)) // what they're on may be gone
 	s := w.stop()
 	if s != nil && s.page != 0 && w.asSite() {
 		w.drawSite(a)
@@ -722,13 +726,22 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 		}
 		return true
 	}
+	if a.hintKey(&w.hints, code, ch, value) || w.gKeys(a, code, ch) {
+		return true
+	}
 	switch {
 	case ch == ":":
 		w.exOpen(a, "")
 	case ch == "/":
 		w.exOpen(a, "/")
-	case ch == "o" || ch == "g":
+	case ch == "f" || ch == "F" || ch == "Y": // a link by its letters
+		w.startHints(a, ch)
+	case ch == "y":
+		a.copyText(w.addr(), "")
+	case ch == "o":
 		w.exOpen(a, "open ")
+	case ch == "t":
+		w.exOpen(a, "tab ")
 	case ch == "e": // the address shown, to change its end
 		w.exOpen(a, "open "+strings.TrimPrefix(w.addr(), webHome))
 	case ch == "?":
@@ -770,7 +783,7 @@ func (w *webWin) press(a *bro, code uint16, value int32) bool {
 		w.turn(a, -1)
 	case code == 102: // Home
 		w.turn(a, -webFar)
-	case code == 107: // End
+	case code == 107 || ch == "G": // End
 		w.turn(a, webFar)
 	case ch == "+" || ch == "=":
 		if w.asSite() {
@@ -826,6 +839,7 @@ func (w *webWin) tap(a *bro, p image.Point) {
 	if p.In(w.bar) { // its buttons are ink's
 		return
 	}
+	a.dropHints(&w.hints, a.shows(w))
 	if w.asSite() {
 		w.lookTap(a, p)
 		return

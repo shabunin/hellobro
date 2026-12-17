@@ -78,6 +78,7 @@ func (w *bookWin) toggleMark(a *bro) {
 		})
 		a.Notify("bookmarked")
 	}
+	w.shareMarks(a)
 	w.save(a)
 	w.draw(a)
 }
@@ -153,6 +154,7 @@ func (w *bookWin) deleteMark(a *bro, i int) {
 		return
 	}
 	w.marks = slices.Delete(w.marks, i, i+1)
+	w.shareMarks(a)
 	w.save(a)
 	w.update(a)
 }

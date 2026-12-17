@@ -123,8 +123,9 @@ type Node struct {
 	FloatRect  image.Rectangle // a floating container's place, or where a window floated last
 	// WSLayout is an empty workspace's layout for the windows to come:
 	// Stacked or Tabbed puts them in a container laid out so.
-	WSLayout Layout
-	wsLayout bool
+	WSLayout  Layout
+	wsLayout  bool
+	tabbedFor bool // tabs OpenTab made: gone when one's left
 
 	// Set by Render: all of it, its title bar or tab, and the window's
 	// part; Visible if it shows.
@@ -415,6 +416,9 @@ func replace(o, n *Node) {
 // not the one shown. It's the nearest node left that it returns.
 func (t *Tree) tidy(n *Node) *Node {
 	for n != nil {
+		if n.tabbedFor && len(n.Nodes) == 1 {
+			n.Layout, n.tabbedFor = n.LastSplit, false
+		}
 		switch {
 		case n.Type == Con && len(n.Nodes) == 0 && !n.leaf(),
 			n.Type == FloatingCon && len(n.Nodes) == 0:

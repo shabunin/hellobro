@@ -353,6 +353,31 @@ func (p *Page) Follow(href string) Action {
 	return Action{URL: u.String()}
 }
 
+// Address is where the link element id is, or is in, leads: to open it
+// elsewhere, nothing of the page's hearing of a click. "" if it's no link,
+// or not to somewhere we can go. Not for a main loop, as Click.
+func (p *Page) Address(id int) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for n := p.Node(id); n != nil; n = n.Parent {
+		href := ""
+		switch n.DataAtom {
+		case atom.A, atom.Area:
+			href, _ = hasAttr(n, "href")
+		case atom.Iframe, atom.Video, atom.Audio, atom.Source:
+			href = mediaSrc(n)
+		}
+		if href == "" {
+			continue
+		}
+		if u, err := p.resolve(href); err == nil && knownScheme(u.Scheme) {
+			return u.String()
+		}
+		return ""
+	}
+	return ""
+}
+
 // --- the tree ---
 
 func find(n *html.Node, ok func(*html.Node) bool) *html.Node {

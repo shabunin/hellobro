@@ -220,6 +220,11 @@ type bookWin struct {
 	notePane  *inkkobo.Pane
 	zoomPane  *inkkobo.Pane // a pinch's zoom, said (bookzoom.go)
 	from      *bookFrom     // where a link was followed from
+	hints     *hints        // the links' labels, while one's typed (bookhints.go)
+	g         bool          // a g was typed: gg, gt, gT
+	dest      *pdfPos       // where on a PDF's page a link went, till it's drawn
+	start     *bookStart    // where it opens, if not where it was left
+	beside    *bookWin      // the window it's a tab of, to look something up
 	ex        *exLine       // a ":" command being typed (bookex.go)
 	found     *bookFind     // the word looked for last
 	finding   *atomic.Bool  // set, the look going on is no longer wanted
@@ -312,6 +317,9 @@ func (w *bookWin) opened(a *bro, o bookOpened) {
 				w.panned = w.pdf != nil && w.zoom > pdfZoomMin // zoomed: just where it was, maybe moved by a finger
 			}
 			w.marks = slices.DeleteFunc(slices.Clone(pl.Marks), func(m bookMark) bool { return m.Spine >= len(b.Spine) })
+		}
+		if s := w.start; s != nil && s.spine < len(b.Spine) {
+			w.spine, w.at, w.panned, w.frag, w.dest = s.spine, book.Pos{}, false, s.frag, s.dest
 		}
 	}
 	w.place(a, w.p) // its title, its margins
@@ -429,6 +437,7 @@ func (a *bro) bookPx() int {
 
 func (w *bookWin) place(a *bro, p kobo.Panel) {
 	p.Name = w.Title()
+	a.dropHints(&w.hints, a.shows(w))
 	w.p = p
 	w.rows, w.btns = nil, nil
 	w.pageShown = false
@@ -582,6 +591,7 @@ func (w *bookWin) draw(a *bro) {
 	if p.Outer.Empty() {
 		return
 	}
+	a.dropHints(&w.hints, a.shows(w))
 	reading := !w.styling && !w.list && w.b != nil
 	if reading {
 		w.layout(a)
@@ -1007,7 +1017,7 @@ func (w *bookWin) goTo(spine int, pos book.Pos) {
 		w.ch, w.pics, w.pages = nil, nil, nil
 	}
 	w.dropCut()
-	w.note = nil
+	w.note, w.dest = nil, nil
 	w.spine, w.at, w.panned = spine, pos, false
 	w.laid = bookLaid{}
 }
@@ -1066,6 +1076,13 @@ func (w *bookWin) save(a *bro) {
 	pct := w.pct()
 	if len(w.pages) == 0 { // its chapter's being laid out: as far as it was
 		pct = a.mem.Books[w.path].Pct
+	}
+	if pl, ok := a.mem.Books[w.path]; ok && w.aside() { // all but the place
+		pl.Marks, pl.Pages, pl.Zoom, pl.NoOwnFonts = w.marks, w.pageMode, w.zoom, w.noOwn
+		a.mem.Books[w.path] = pl
+		a.mem.save()
+		w.savedAt = time.Now()
+		return
 	}
 	a.mem.Books[w.path] = bookPlace{Title: w.b.Title, Name: w.named, Spine: w.spine, Block: w.at.Block, Off: w.at.Off, Pct: pct, Read: time.Now().Unix(), Marks: w.marks, Pages: w.pageMode, Zoom: w.zoom, NoOwnFonts: w.noOwn}
 	a.mem.save()
@@ -1198,6 +1215,9 @@ func (w *bookWin) press(a *bro, code uint16, value int32) bool {
 		w.update(a)
 		return true
 	}
+	if a.hintKey(&w.hints, code, ch, value) {
+		return true
+	}
 	if n := w.note; n != nil { // Enter goes there (a word's: its next page), Esc closes it, another key too and goes on
 		if n.word != "" && (code == kobo.KeyEnter || code == kobo.KeySpace) && n.page != nil && w.noteNext(a) {
 			return true
@@ -1216,7 +1236,20 @@ func (w *bookWin) press(a *bro, code uint16, value int32) bool {
 		}
 		w.draw(a)
 	}
+	if w.gKeys(a, code, ch) {
+		return true
+	}
 	switch {
+	case ch == "f" || ch == "F": // a link by its letters
+		w.startHints(a, ch == "F")
+	case ch == "H" && w.from != nil:
+		w.goBack(a)
+	case ch == "G" && w.b != nil: // the book's last page
+		last := len(w.b.Spine) - 1
+		if w.pdf != nil && w.laid.two {
+			last -= last % 2
+		}
+		w.jump(a, last, book.Pos{Block: 1 << 30})
 	case code == kobo.KeyEsc && (!w.cut.Empty() || w.corner != nil):
 		w.dropCut()
 		w.draw(a)
@@ -1245,11 +1278,11 @@ func (w *bookWin) press(a *bro, code uint16, value int32) bool {
 		a.restyle(min(bookPxMax, a.bookPx()+bookPxStep), a.bookFaces().fam.name)
 	case ch == "-":
 		a.restyle(max(bookPxMin, a.bookPx()-bookPxStep), a.bookFaces().fam.name)
-	case ch == "f" || ch == "F":
+	case (ch == "a" || ch == "A") && w.b != nil && w.pdf == nil: // Aa, as on the bar
 		fams := w.fontNames(a)
 		i := slices.IndexFunc(fams, func(f bookFamily) bool { return w.fontPicked(a, f) })
 		d := 1
-		if ch == "F" {
+		if ch == "A" {
 			d = len(fams) - 1
 		}
 		w.restyleFont(a, fams[(i+d)%len(fams)].name)
@@ -1300,6 +1333,7 @@ func (w *bookWin) tap(a *bro, p image.Point) {
 		}
 		return
 	}
+	a.dropHints(&w.hints, a.shows(w))
 	if w.selecting {
 		if !(p.In(w.bar) && w.barTap(a, p)) {
 			w.selectTap(a, p)

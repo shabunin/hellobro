@@ -236,6 +236,12 @@ func (h *Host) Click(ctx context.Context, id, node int) (act web.Action, err err
 	return act, err
 }
 
+// Address is where a link of page id leads, "" if it's none.
+func (h *Host) Address(ctx context.Context, id, node int) (addr string, err error) {
+	err = h.call(ctx, "Address", &ClickArgs{PageArgs{ID: id}, node}, &addr)
+	return addr, err
+}
+
 // Fill types text in a field of page id, and Enter.
 func (h *Host) Fill(ctx context.Context, id, node int, text string) (act web.Action, err error) {
 	err = h.call(ctx, "Fill", &FillArgs{ClickArgs{PageArgs{ID: id}, node}, text}, &act)

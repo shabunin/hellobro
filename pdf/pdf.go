@@ -22,6 +22,15 @@ type Entry struct {
 	Depth int
 }
 
+// Link is one on a page: where it is, and where it leads, a page of the
+// PDF's and the place on it, or an address (then Page is -1).
+type Link struct {
+	Box  Rect
+	Page int
+	X, Y float64 // points from that page's top left
+	URI  string
+}
+
 // Rect is a part of a page, in points from its top left.
 type Rect struct{ X0, Y0, X1, Y1 float64 }
 

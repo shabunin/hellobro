@@ -76,7 +76,7 @@ func bookKeys(pdf bool) [][2]string {
 	ks := append(turn, [][2]string{
 		{"Home  End", "the chapter's first page, its last"},
 		{"+  −", "the text bigger, smaller"},
-		{"f  F", "the next font, the one before"},
+		{"a  A", "the next font, the one before"},
 		{"s", "the style: size, font, margins…"},
 	}...)
 	if pdf {
@@ -87,6 +87,11 @@ func bookKeys(pdf bool) [][2]string {
 		}...)
 	}
 	return append(ks, [][2]string{
+		{"f", "follow a link: type the letters on it"},
+		{"F", "the same, in a tab beside"},
+		{"H", "back from a link followed"},
+		{"gg  G", "the book's first page, its last"},
+		{"gt  gT", "the next tab, the one before"},
 		{"t  Enter", "the contents"},
 		{"Tab", "the contents, the bookmarks, round"},
 		{"b", "a bookmark here, or not"},

@@ -162,6 +162,57 @@ static hb_char *hb_chars(hb_doc *d, int i, int *n, char **err) {
 	return out;
 }
 
+// hb_links are page i's links, n of them, to be freed, and each one's uri
+// too: their boxes as hb_chars', and the page each leads to (-1: out of
+// the PDF) with the place on it.
+typedef struct { float x0, y0, x1, y1, x, y; int page; char *uri; } hb_link;
+
+enum { hb_links_max = 1000 };
+
+static hb_link *hb_links(hb_doc *d, int i, int *n, char **err) {
+	fz_context *ctx = d->ctx;
+	fz_page *page = NULL;
+	fz_link *links = NULL;
+	hb_link *out = NULL;
+	fz_var(page);
+	fz_var(links);
+	fz_var(out);
+	*n = 0;
+	fz_try(ctx) {
+		page = fz_load_page(ctx, d->doc, i);
+		fz_rect b = fz_bound_page(ctx, page);
+		links = fz_load_links(ctx, page);
+		int all = 0;
+		for (fz_link *l = links; l && all < hb_links_max; l = l->next)
+			all++;
+		if (all && !(out = calloc(all, sizeof *out)))
+			fz_throw(ctx, FZ_ERROR_GENERIC, "out of memory");
+		for (fz_link *l = links; l && *n < all; l = l->next) {
+			if (!l->uri)
+				continue;
+			hb_link o = {l->rect.x0 - b.x0, l->rect.y0 - b.y0, l->rect.x1 - b.x0, l->rect.y1 - b.y0, 0, 0, -1, NULL};
+			if (!fz_is_external_link(ctx, l->uri)) {
+				fz_try(ctx) // one that leads nowhere isn't the others' business
+					o.page = fz_page_number_from_location(ctx, d->doc, fz_resolve_link(ctx, d->doc, l->uri, &o.x, &o.y));
+				fz_catch(ctx) o.page = -1;
+			}
+			o.uri = strdup(l->uri);
+			out[(*n)++] = o;
+		}
+	} fz_always(ctx) {
+		fz_drop_link(ctx, links);
+		fz_drop_page(ctx, page);
+	} fz_catch(ctx) {
+		*err = hb_err(ctx);
+		for (int k = 0; k < *n; k++)
+			free(out[k].uri);
+		free(out);
+		out = NULL;
+		*n = 0;
+	}
+	return out;
+}
+
 static fz_outline *hb_outline(hb_doc *d) {
 	fz_outline *o = NULL;
 	fz_try(d->ctx) o = fz_load_outline(d->ctx, d->doc);
@@ -329,6 +380,39 @@ func (d *Doc) Chars(i int) ([]Char, error) {
 		out[k] = Char{R: rune(c.c), Line: int(c.line), Box: Rect{float64(c.x0), float64(c.y0), float64(c.x1), float64(c.y1)}}
 	}
 	return out, nil
+}
+
+// Links are page i's links, as the PDF has them: in no order.
+func (d *Doc) Links(i int) ([]Link, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.d == nil {
+		return nil, errClosed
+	}
+	var cerr *C.char
+	var n C.int
+	ls := C.hb_links(d.d, C.int(i), &n, &cerr)
+	if err := cErr(cerr); err != nil {
+		return nil, err
+	}
+	if ls == nil {
+		return nil, nil
+	}
+	defer C.free(unsafe.Pointer(ls))
+	out := make([]Link, int(n))
+	for k, l := range unsafe.Slice(ls, int(n)) {
+		out[k] = Link{Box: Rect{float64(l.x0), float64(l.y0), float64(l.x1), float64(l.y1)}, Page: int(l.page), X: num(l.x), Y: num(l.y), URI: C.GoString(l.uri)}
+		C.free(unsafe.Pointer(l.uri))
+	}
+	return out, nil
+}
+
+// num is x, or 0 if it's none: a link may say only a page, not where on it.
+func num(x C.float) float64 {
+	if x != x {
+		return 0
+	}
+	return float64(x)
 }
 
 // Outline is its outline (the contents), in order, if it has one.

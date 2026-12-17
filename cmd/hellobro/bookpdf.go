@@ -206,6 +206,11 @@ func (w *bookWin) layoutPDF(a *bro, laid bookLaid) {
 		}
 	}
 	w.page = book.PageAt(w.pages, w.at)
+	if t := w.dest; t != nil { // a link's place on it
+		w.dest = nil
+		w.page = tileAt(w.tiles, image.Pt(int(t.x*s.zoom), int(t.y*s.zoom)).Sub(b.Min))
+		w.at = w.pages[w.page].Start
+	}
 }
 
 // pdfSteps are where the screenfuls start along n px, screen px a

@@ -18,7 +18,7 @@ keys("t"); time.sleep(2.5)                           # the contents
 for _ in range(4): key(DOWN); time.sleep(0.6)
 key(ENTER); time.sleep(4)                            # a chapter
 keys("++"); time.sleep(5)                            # bigger
-keys("f"); time.sleep(5)                             # the next font
+keys("a"); time.sleep(5)                             # the next font
 keys("--"); time.sleep(4)
 key(ESC); time.sleep(3)                              # the shelf, the book read first
 exit_app()

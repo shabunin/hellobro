@@ -100,7 +100,8 @@ harness/deskflow.sh OUT [ROTA]         # Deskflow's own server, on an Xvfb, sand
   line, the cursor after them (`FAKE_SNAP_AREA=300`). `web` serves
   `harness/web` to the browser itself (`WEB_PORT`, 8091); `website` a
   page as its site has it, `webapp` one its scripts make (both
-  `TIMEOUT=260`).
+  `TIMEOUT=260`). `hints` is f and F in the browser, `bookhints` in the
+  readers (`TIMEOUT=260` too).
 - Feeds `ssh`, `fullscreen`, `stress`, `connect`, `flash`, `zoom`
   and `relay` need the test server:
   `cd server && go run .` (port 2222).

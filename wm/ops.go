@@ -32,6 +32,22 @@ func (t *Tree) Open(w Window) *Node {
 	return n
 }
 
+// OpenTab puts a new window in a tab beside n, focused, and full screen if
+// n was: not i3's, but what `split v; layout tabbed` and a window opened
+// there come to. Tabs made for it go when only one's left.
+func (t *Tree) OpenTab(n *Node, w Window) *Node {
+	full := n.Fullscreen
+	t.Focus(n)
+	if l := n.Parent.Layout; !floating(n) && l != Tabbed && l != Stacked {
+		t.Split(n, SplitV)
+		t.SetLayout(n, Tabbed)
+		n.Parent.tabbedFor = true
+	}
+	o := t.Open(w)
+	o.Fullscreen = full
+	return o
+}
+
 // target is where a window opened (or tiled) from f goes: into p, after
 // its child after (nil: at the end).
 func (t *Tree) target(f *Node) (p, after *Node) {
@@ -61,6 +77,7 @@ func (t *Tree) Remove(n *Node) {
 	}
 	had := t.within(t.focused, n)
 	p := n.Parent
+	full := n.Fullscreen && p.tabbedFor // what it was opened from was too
 	if p.Type == FloatingCon {
 		n, p = p, p.Parent
 	}
@@ -74,6 +91,9 @@ func (t *Tree) Remove(n *Node) {
 			left = t.Current()
 		}
 		t.focus(descend(left))
+		if full && t.focused.leaf() && t.within(t.focused, p) {
+			t.focused.Fullscreen = true
+		}
 	}
 }
 
@@ -174,6 +194,7 @@ func (t *Tree) SetLayout(n *Node, l Layout) {
 	if n.Type != Workspace {
 		n = n.Parent
 	}
+	n.tabbedFor = false // asked for now
 	if n.Layout.split() {
 		n.LastSplit = n.Layout
 	}

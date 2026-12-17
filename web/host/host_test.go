@@ -84,6 +84,12 @@ func TestHost(t *testing.T) {
 	if act, err := h.Click(ctx, 1, f.Targets[0]); err != nil || act.URL != srv.URL+"/b#c" {
 		t.Errorf("the link: %+v, %v", act, err)
 	}
+	if addr, err := h.Address(ctx, 1, f.Targets[0]); err != nil || addr != srv.URL+"/b#c" {
+		t.Errorf("where it leads: %q, %v", addr, err)
+	}
+	if addr, err := h.Address(ctx, 1, f.Targets[1]); err != nil || addr != "" {
+		t.Errorf("where the summary leads: %q, %v", addr, err)
+	}
 	if act, err := h.Click(ctx, 1, f.Targets[1]); err != nil || !act.Changed {
 		t.Errorf("the summary: %+v, %v", act, err)
 	}
